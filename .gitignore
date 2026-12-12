@@ -1,0 +1,43 @@
+.venv/
+.local/
+__pycache__/
+.pytest_cache/
+node_modules/
+speedcut/motion/templates/_gallery/
+.env
+.env.*
+
+# Local credentials and databases
+*.env
+*.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+*.sqlite*
+*.db
+*.log
+*.dump
+*.bak
+*.local
+/credentials.json
+/client_secret*.json
+/token.json
+/projects/
+/preferences/
+/ideas/
+/dist/
+/build/
+/dashboard/static/
+/dashboard/bin/
+
+# Keep upstream demonstration footage out of the distribution.
+/dashboard/public/style-samples/*.mp4
+!/dashboard/public/style-samples/living-screencast.mp4
+
+# Generated on the user's PC by edit selftest.
+/assets/test_fixture/*.mp4
+/assets/test_fixture/*.m4a
+/assets/test_fixture/source.json
+/assets/test_fixture/script.txt

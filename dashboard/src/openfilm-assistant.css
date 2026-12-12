@@ -1,0 +1,26 @@
+:root { color-scheme: light; --surface: #fafafa; --card: #eceeed; --border: #dadddc; --text: #222525; --muted: #586060; --primary: #147b79; --error: #9d252c; }
+:root[data-theme="dark"] { color-scheme: dark; --surface: #1c1e1e; --card: #292d2d; --border: #393e3e; --text: #f1f3f3; --muted: #a9b0b0; --primary: #19827f; --error: #ff9da3; }
+* { box-sizing: border-box; }
+html, body, #root { width: 100%; height: 100%; margin: 0; }
+body { font: 13px/1.5 system-ui, sans-serif; color: var(--text); background: var(--surface); }
+.assistant { display: flex; flex-direction: column; height: 100%; border-inline-start: 1px solid var(--border); }
+.assistant header { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; border-bottom: 1px solid var(--border); }
+.assistant h1 { margin: 0; font-size: 14px; }
+.assistant-turns { flex: 1; overflow: auto; padding: 11px; overflow-wrap: anywhere; }
+.assistant article { margin: 0 0 13px; }
+.assistant p { margin: 0 0 8px; white-space: pre-wrap; }
+.assistant-request { border-radius: 8px; margin-left: 12px !important; padding: 9px; background: var(--card); }
+.assistant-reply { padding: 2px 6px; }
+.assistant-reply p { margin-top: 4px; }
+.assistant-reply small { color: var(--muted); }
+.assistant form { border-top: 1px solid var(--border); padding: 9px; }
+.assistant fieldset { padding: 0; margin: 0; min-width: 0; border: 0; }
+.assistant textarea, .assistant select { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 7px; }
+.assistant textarea { display: block; width: 100%; resize: vertical; min-height: 70px; }
+.assistant .button { border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; background: var(--card); color: var(--text); font: inherit; cursor: pointer; }
+.assistant .primary { background: var(--primary); color: white; border-color: transparent; }
+.assistant button:disabled { opacity: .57; cursor: default; }
+.assistant .request-tools { display: flex; gap: 6px; margin-top: 6px; align-items: center; flex-wrap: wrap; }
+.assistant .muted { color: var(--muted); }
+.assistant .error-inline { color: var(--error); }
+.assistant-actions { display: flex; justify-content: space-between; gap: 7px; margin-top: 7px; }

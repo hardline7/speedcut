@@ -1,0 +1,97 @@
+{
+  "_pm_note": "P2.5 완료 기준용 예시 (PM t2 작성). 템플릿 data 필드명은 엔진 스키마에 맞게 바꿔도 되지만 내용·순서·비트는 유지할 것. narration_ko는 TTS 발음용, caption은 화면 표기용.",
+  "topic": "맥 단축키 5개로 하루 30분 아끼기",
+  "profile": "shorts",
+  "style": "A",
+  "caption_style": "word_highlight",
+  "sfx": "auto",
+  "bgm": { "path": "library:bgm/test_synth_bed.wav", "gain_db": -24 },
+  "voice_profile": { "provider": "google_ai_studio", "voice_name": "Kore", "speaking_rate": 1.05 },
+  "ai_disclosure_required": true,
+  "opening_text": "아직도 마우스로 캡처하세요?",
+  "opening_text_type": "EVENT",
+  "scenes": [
+    {
+      "scene_id": "s01",
+      "template": "hook",
+      "narration_ko": "아직도 마우스로 캡처하세요? 이 다섯 개만 알면 하루 삼십 분이 남습니다.",
+      "caption": "아직도 마우스로 캡처하세요? 이 5개만 알면 하루 30분이 남습니다.",
+      "beats": [
+        { "text": "아직도 마우스로 캡처하세요?", "template": "hook", "data": { "line": "아직도 마우스로 캡처?", "emphasis": "마우스" } },
+        { "text": "이 다섯 개만 알면", "template": "kinetic", "data": { "word": "단축키 5개" } },
+        { "text": "하루 삼십 분이 남습니다.", "template": "number", "data": { "value": "30분", "label": "매일 아끼는 시간" } }
+      ]
+    },
+    {
+      "scene_id": "s02",
+      "template": "media",
+      "narration_ko": "맥 키보드에서 커맨드, 시프트, 옵션 세 개만 기억하세요.",
+      "caption": "맥 키보드에서 ⌘ ⇧ ⌥ 세 개만 기억하세요.",
+      "media": { "path": "assets/examples/media/keyboard.png", "kenburns": "in", "focus_xy": [0.33, 0.4] },
+      "data": { "caption_box": "⌘ Command · ⇧ Shift · ⌥ Option" }
+    },
+    {
+      "scene_id": "s03",
+      "template": "rank",
+      "narration_ko": "오 위, 커맨드 탭. 앱 사이를 한 번에 오갑니다.",
+      "caption": "5위, ⌘ Tab. 앱 사이를 한 번에 오갑니다.",
+      "data": { "rank": 5, "keys": ["⌘", "Tab"], "title": "앱 전환" }
+    },
+    {
+      "scene_id": "s04",
+      "template": "rank",
+      "narration_ko": "사 위, 커맨드 스페이스. 앱도 파일도 이름만 치면 열립니다.",
+      "caption": "4위, ⌘ Space. 앱도 파일도 이름만 치면 열립니다.",
+      "data": { "rank": 4, "keys": ["⌘", "Space"], "title": "스포트라이트 검색" }
+    },
+    {
+      "scene_id": "s05",
+      "template": "compare",
+      "narration_ko": "삼 위, 커맨드 시프트 사. 전체 화면 대신 필요한 부분만 잘라 찍습니다.",
+      "caption": "3위, ⌘ ⇧ 4. 전체 화면 대신 필요한 부분만 잘라 찍습니다.",
+      "data": { "left": { "label": "전체 캡처", "note": "자르기 또 해야 함" }, "right": { "label": "⌘ ⇧ 4", "note": "원하는 영역만 바로" }, "winner": "right" }
+    },
+    {
+      "scene_id": "s06",
+      "template": "rank",
+      "narration_ko": "이 위, 커맨드 시프트 티. 실수로 닫은 브라우저 탭이 그대로 살아납니다.",
+      "caption": "2위, ⌘ ⇧ T. 실수로 닫은 브라우저 탭이 그대로 살아납니다.",
+      "data": { "rank": 2, "keys": ["⌘", "⇧", "T"], "title": "닫은 탭 되살리기" }
+    },
+    {
+      "scene_id": "s07",
+      "template": "rank",
+      "narration_ko": "그리고 일 위, 커맨드 옵션 이에스씨. 멈춘 앱을 바로 강제 종료합니다.",
+      "caption": "그리고 1위, ⌘ ⌥ Esc. 멈춘 앱을 바로 강제 종료합니다.",
+      "data": { "rank": 1, "keys": ["⌘", "⌥", "Esc"], "title": "강제 종료" }
+    },
+    {
+      "scene_id": "s08",
+      "template": "chart_bar",
+      "narration_ko": "하루에 이 동작을 백 번 한다면, 한 번에 이십 초씩만 아껴도 삼십 분이 넘습니다.",
+      "caption": "하루 100번, 한 번에 20초만 아껴도 30분이 넘습니다.",
+      "data": { "unit": "분", "bars": [ { "label": "마우스", "value": 45 }, { "label": "단축키", "value": 12 } ], "highlight": "단축키" }
+    },
+    {
+      "scene_id": "s09",
+      "template": "checklist",
+      "narration_ko": "오늘 하나만 골라서 열 번 써 보세요. 손이 먼저 기억합니다.",
+      "caption": "오늘 하나만 골라서 10번 써 보세요. 손이 먼저 기억합니다.",
+      "data": { "items": ["하나만 고르기", "오늘 10번 쓰기", "내일 하나 더"] }
+    },
+    {
+      "scene_id": "s10",
+      "template": "cta",
+      "narration_ko": "다음 편에서는 윈도우 단축키를 정리해 드릴게요.",
+      "caption": "다음 편: 윈도우 단축키 정리",
+      "data": { "line": "다음 편 · 윈도우 단축키", "action": "팔로우하고 받아보기" }
+    },
+    {
+      "scene_id": "s11",
+      "template": "loop_end",
+      "narration_ko": "아직도 마우스로 캡처하세요?",
+      "caption": "아직도 마우스로 캡처하세요?",
+      "data": { "loop_to": "s01" }
+    }
+  ]
+}

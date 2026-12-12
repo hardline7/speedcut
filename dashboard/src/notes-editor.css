@@ -1,0 +1,9 @@
+:host { color: #151b27; background: #fff; font: 15px/1.6 Pretendard, system-ui, sans-serif; }
+#note-editor { box-sizing: border-box; min-height: 100%; padding: 24px clamp(16px, 4vw, 40px) 80px; outline: 0; }
+#note-editor:empty::before { content: attr(data-placeholder); color: #626d7e; pointer-events: none; }
+:where(img) { max-width: 100%; object-fit: contain; vertical-align: middle; }
+:where(table) { border-collapse: collapse; }
+:where(td,th) { min-width: 2em; padding: .35em .65em; border: 1px solid #d9dee7; }
+:where(blockquote) { margin-inline: 0; padding-inline-start: 1em; border-inline-start: 3px solid #d9dee7; }
+:where(pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
+:where(a) { color: #1b61ad; }
