@@ -96,6 +96,7 @@ export function FilmOptions({ film, footage = false, batch = false, sourceDurati
     <label>화면<select value={footage ? "9:16" : options.aspect} disabled={footage || film.longform} onChange={(e) => change("aspect", e.target.value)}>
       <option value="9:16">세로 9:16{mark(defaults?.aspect === "9:16")}</option>
       <option value="16:9">가로 16:9{mark(defaults?.aspect === "16:9")}</option></select></label>
+    {!ranking && <small className="wide muted">자료 조사와 {narration ? "대본 작성" : "화면 제목 작성"}은 {options.agent === "codex" ? "Codex" : "Claude"}가 맡습니다.</small>}
     {!footage && <div className="wide film-options-style">
       <label>스타일<select value={options.style} onChange={(e) => change("style", e.target.value)}>
         <option value="auto">AI 추천{mark(defaults?.style === "auto")}</option>

@@ -16,10 +16,10 @@ export function usePersonalAI() {
 }
 
 export const programs = {
-  codex: ["소재 검색 · 대본 작성·수정", "Codex CLI", "https://developers.openai.com/codex/cli/"],
-  claude: ["소재 검색 · 대본 작성·수정", "Claude Code", "https://code.claude.com/docs/en/setup"],
+  codex: ["소재 검색 · 자료 조사 · 대본 작성·수정", "Codex CLI", "https://developers.openai.com/codex/cli/"],
+  claude: ["소재 검색 · 자료 조사 · 대본 작성·수정", "Claude Code", "https://code.claude.com/docs/en/setup"],
   gemini: ["소재 검색 · 참고 영상 분석", "Antigravity CLI (agy)", "https://antigravity.google/docs/install/"],
-  grok: ["소재·자료 검색", "Grok CLI (grok)", "https://grok.com/help/integrations/cli"],
+  grok: ["기획 소재 검색", "Grok CLI (grok)", "https://grok.com/help/integrations/cli"],
 };
 
 function notify(worker) {

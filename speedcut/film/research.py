@@ -167,7 +167,7 @@ def _relevant(candidates: list[dict], topic: str, reference_title: str, agent: s
         json.dumps(listing, ensure_ascii=False),
     ])
     try:
-        keep = agents.parse_json(agents.ask_any(agent, prompt, timeout=300, log=log)).get("keep")
+        keep = agents.parse_json(agents.ask(agent, prompt, timeout=300)).get("keep")
     except Exception as exc:  # 거르기는 보탬이라 실패하면 걸러지지 않은 목록을 씁니다.
         log(f"검색 결과 거르기를 건너뜁니다: {str(exc)[:120]}")
         return candidates
@@ -280,7 +280,7 @@ def collect(topic: str, link: str | None, *, agent: str | None = None, log=print
     sources.extend(search(topic, reference_title=reference_title, agent=agent,
                           skip=sources[0]["url"] if sources else None, log=log))
     if not sources and len(_clean_query(topic)) >= 40:
-        # 기획(Grok)이 이미 확인한 사실 요약이 주제에 들어 있으면 그걸 자료로 삼아 계속 만듭니다.
+        # 기획에서 이미 확인한 사실 요약이 주제에 들어 있으면 그걸 자료로 삼아 계속 만듭니다.
         log("관련 영상을 찾지 못해, 기획 단계에서 확인한 사실 요약을 자료로 씁니다.")
         sources.append({"source": "plan", "url": "", "title": topic.split(" — ")[0][:120], "uploader": "기획 메모",
                         "duration": None, "views": None, "description": topic[:1500], "tags": [], "transcript": ""})
@@ -325,11 +325,11 @@ def markdown(research: dict) -> str:
     return "\n".join(out)
 
 
-def collect_animation(topic, link, seeds, *, log):
+def collect_animation(topic, link, seeds, *, agent, log):
     from speedcut.film import web_research
 
     log("공식 자료·뉴스 기사·공개 커뮤니티 글의 원문을 확인합니다.")
-    sources = web_research.look_up(topic, seeds, log=log)
+    sources = web_research.look_up(topic, seeds, agent=agent, log=log)
     if link:
         try:
             sources.append({**reference(link, transcribe_model=None, log=log), "id": f"r{len(sources) + 1}"})

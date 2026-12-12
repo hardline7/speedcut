@@ -1318,3 +1318,98 @@ def test_completed_animation_applies_script_edit_without_broll(tmp_path, monkeyp
     assert any(row["kind"] == "narration" for row in compositions[-1]["media"])
     assert any(row["text"] == "새 자막" for row in compositions[-1]["captions"])
     assert all(row["kind"] != "broll" for row in compositions[-1]["media"])
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_selected_model_researches_and_writes_on_approval(tmp_path, monkeypatch, agent):
+    from speedcut import agents
+    from speedcut.film import web_research
+    from speedcut.project import Project
+
+    original_collect = research.collect_animation
+    work = _stub_film(monkeypatch, [])
+    monkeypatch.setattr(agents, "settings", lambda: {"writer": "grok"})
+    searches, writers = [], []
+    write = work.writer.write
+
+    def ask(name, prompt, *, web, timeout):
+        searches.append((name, web))
+        return '{"sources":[{"url":"https://science.nasa.gov/eclipse"}]}'
+
+    def record_writer(brief, findings, styles, model, **kwargs):
+        writers.append((model, findings["sources"][0]["source"]))
+        return write(brief, findings, styles, model, **kwargs)
+
+    monkeypatch.setattr(agents, "ask", ask)
+    monkeypatch.setattr(agents, "grok_stream", lambda *a, **k: pytest.fail("unexpected Grok lookup"))
+    monkeypatch.setattr(web_research, "_get", lambda url: (url, "<title>NASA Eclipse</title><p>" + "Lunar eclipse. " * 20 + "</p>"))
+    monkeypatch.setattr(web_research, "_search_links", lambda q: [])
+    monkeypatch.setattr(work.research, "collect_animation", original_collect)
+    monkeypatch.setattr(work.writer, "write", record_writer)
+    project = Project(tmp_path / "projects" / "selected")
+    work.initialize(project, work.Brief(title="Test", topic="eclipse", agent=agent, autopilot=False))
+    work.run(project)
+    work.approve(project)
+    assert searches == [(agent, True)]
+    assert writers == [(agent, "official")]
+    work.redo(project, work.RESEARCH, "다시 조사")
+    assert searches == [(agent, True), (agent, True)]
+
+
+def test_research_failure_uses_verified_pages_without_another_ai(monkeypatch):
+    from speedcut import agents
+    from speedcut.film import web_research
+
+    def offline(name, prompt, **kwargs):
+        assert name == "codex" and kwargs["web"]
+        raise ProjectError("offline")
+
+    monkeypatch.setattr(agents, "ask", offline)
+    monkeypatch.setattr(agents, "ask_any", lambda *a, **k: pytest.fail("unexpected AI fallback"))
+    monkeypatch.setattr(agents, "grok_stream", lambda *a, **k: pytest.fail("unexpected Grok lookup"))
+    monkeypatch.setattr(web_research, "_search_links", lambda q: ["https://science.nasa.gov/eclipse"])
+    monkeypatch.setattr(web_research, "_get", lambda url: (url, "<title>NASA Eclipse</title><p>" + "Lunar eclipse. " * 20 + "</p>"))
+    rows = web_research.look_up("eclipse", [], agent="codex", log=print)
+    assert [row["source"] for row in rows] == ["official"]
+
+
+def test_model_change_invalidates_research_approval(tmp_path, monkeypatch):
+    from speedcut.core.state_manager import StateManager
+    from speedcut.project import Project
+
+    calls = []
+    work = _stub_film(monkeypatch, calls)
+    project = Project(tmp_path / "projects" / "switch")
+    work.initialize(project, work.Brief(title="Test", topic="eclipse", agent="claude", autopilot=False))
+    work.run(project)
+    work.approve(project)
+    manager = StateManager(project)
+    state = manager.load()
+    state.film_brief["agent"] = "codex"
+    manager.save(state)
+    work.run(project)
+    assert manager.load().current_step == work.RESEARCH
+    assert calls == ["research", "script:None", "research"]
+
+
+def test_previously_approved_research_keeps_legacy_script(tmp_path, monkeypatch):
+    from speedcut.core.state_manager import StateManager
+    from speedcut.project import Project
+
+    calls = []
+    work = _stub_film(monkeypatch, calls)
+    project = Project(tmp_path / "projects" / "legacy")
+    work.initialize(project, work.Brief(title="Test", topic="eclipse", agent="claude", autopilot=False))
+    work.run(project)
+    work.approve(project)
+    manager = StateManager(project)
+    state = manager.load()
+    # Simulate an old project where Codex was selected, but the global writer was Claude.
+    state.film_brief["agent"] = "codex"
+    old_hash = work._key(["eclipse", None, "web-evidence-v1", []], None)
+    state.steps[work.RESEARCH].input_hash = old_hash
+    state.film_approved[work.RESEARCH] = old_hash
+    manager.save(state)
+    work.approve(project)
+    assert manager.load().current_step == work.VOICE
+    assert calls == ["research", "script:None", "voice"]

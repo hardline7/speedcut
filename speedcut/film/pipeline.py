@@ -42,7 +42,7 @@ class Brief(BaseModel):
     voice: str = narrator.DEFAULT_VOICE
     autopilot: bool = True   # False면 자료 조사·대본·음성마다 멈추고 사용자 확인을 받습니다.
     format: str = Field(default="explainer", pattern=r"^(explainer|news)$")   # news: 토막 뉴스
-    agent: str = Field(default="claude", pattern=r"^(claude|codex)$")   # 애니메이션을 만드는 작업 모델(한도에 걸리면 나머지가 이어받음)
+    agent: str = Field(default="claude", pattern=r"^(claude|codex)$")   # 자료 조사·대본 작성·애니메이션 제작에 사용할 작업 모델
     presentation: str = Field(default="animation", pattern=r"^(animation|footage)$")
     find_clips: bool = False
     channel_label: str = Field(default="", max_length=40)
@@ -201,7 +201,7 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
             brief = check_brief(Brief.model_validate(state.model_extra.get("film_brief") or {}))
             live_action = brief.presentation == "footage"
             web_evidence = not live_action and _extra(state, "film_web_research", _extra(state, "film_broll_enabled", False))
-            agent = brief.agent if live_action else agents.settings()["writer"]
+            agent = brief.agent
             uploads = _extra(state, "film_clips", [])
             log = _log(manager)
             manager.begin(state, {"agent": agent})
@@ -247,8 +247,12 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                                    [file_hash(film / "clips" / clip["file"]) for clip in uploads]])
             if brief.ranking:
                 source_key.append(brief.ranking.model_dump())
-            with manager.step(state, RESEARCH, _key(source_key, requests.get(RESEARCH)), [found, notes],
-                              force=redo == RESEARCH) as cached:
+            # 작업 모델을 바꾸면 자료와 승인 기록도 새로 만듭니다. 이전 형식의 완료 기록은 재사용합니다.
+            prior = state.steps.get(RESEARCH)
+            legacy = (prior and prior.status == "DONE" and redo != RESEARCH
+                      and prior.input_hash == _key(source_key, requests.get(RESEARCH)))
+            research_input = prior.input_hash if legacy else _key([*source_key, "agent", agent], requests.get(RESEARCH))
+            with manager.step(state, RESEARCH, research_input, [found, notes], force=redo == RESEARCH) as cached:
                 if not cached:
                     try:
                         options = {"analyze_reference": False} if any(clip.get("linked_source") for clip in uploads) else {}
@@ -258,7 +262,7 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                             data = research.from_article(brief.topic, _read(article), log=log)
                         elif web_evidence:
                             query = " ".join(filter(None, (brief.topic, requests.get(RESEARCH))))
-                            data = research.collect_animation(query, brief.link, seeds, log=log)
+                            data = research.collect_animation(query, brief.link, seeds, agent=agent, log=log)
                         else:
                             data = research.collect(brief.topic, brief.link, agent=agent, log=log, **options)
                     except ProjectError as error:
@@ -300,12 +304,22 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                 plan_brief.update(source_seconds=timeline_frames / footage.FPS,
                                   seconds=max(1, round(timeline_frames / footage.FPS)), seconds_auto=False)
             plan = project.work / "film_script.json"
-            script_key = [file_hash(found), brief.style, brief.aspect, "auto" if brief.seconds_auto else brief.seconds, agent]                 + (["news"] if brief.format == "news" else [])
+            script_key = [file_hash(found), brief.style, brief.aspect, "auto" if brief.seconds_auto else brief.seconds]
+            script_options = ["news"] if brief.format == "news" else []
             if live_action:
-                script_key.append(clip_ids)
+                script_options.append(clip_ids)
             if locked_duration:
-                script_key.extend(["source-timeline", timeline_frames, brief.audio_mode])
-            script_input = state.steps[SCRIPT].input_hash if script_refresh else _key(script_key, requests.get(SCRIPT))
+                script_options.extend(["source-timeline", timeline_frames, brief.audio_mode])
+
+            def script_fingerprint(model):
+                return _key([*script_key, model, *script_options], requests.get(SCRIPT))
+
+            script_input = state.steps[SCRIPT].input_hash if script_refresh else script_fingerprint(agent)
+            # 예전 애니메이션은 서버 기본 작가로 대본을 저장했습니다. 모델만 다르면 확인한 대본을 유지합니다.
+            if legacy and cached and not live_action and SCRIPT in state.steps and redo != SCRIPT:
+                old_input = state.steps[SCRIPT].input_hash
+                if any(script_fingerprint(model) == old_input for model in agents.AGENTS):
+                    script_input = old_input
             with manager.step(state, SCRIPT, script_input, [plan], force=redo == SCRIPT and not script_refresh) as cached:
                 if not cached:
                     previous = _read(plan) if plan.is_file() and requests.get(SCRIPT) else None
