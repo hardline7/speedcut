@@ -6,7 +6,9 @@ import { FilmStyleSamples } from "./film-style-samples";
 // 영상 제작 옵션: 기획 화면(여러 개 한 번에)과 새로 만들기 창(한 편)이 이 부품 하나를 같이 씁니다.
 // 기본값은 서버(speedcut/film/options.py) 한 곳에서 정하고, 바꾼 값은 서버에 저장돼 다른 화면에도 이어집니다.
 
+const effortLabels = { auto: "자동 (기본)", low: "낮음", medium: "보통", high: "높음", xhigh: "매우 높음", max: "최대 (Max)", ultra: "울트라 (Ultra)" };
 const SYNC = "speedcut:film-options";
+let pendingSave = Promise.resolve();
 
 export function useFilmOptions(enabled = true) {
   const [catalog, setCatalog] = useState(null);
@@ -15,6 +17,7 @@ export function useFilmOptions(enabled = true) {
   const [defaults, setDefaults] = useState(null);
   const [rankLayout, setRankLayout] = useState(null);
   const [rankCounts, setRankCounts] = useState(null);
+  const [effortLevels, setEffortLevels] = useState(null);
   const [lengths, setLengths] = useState([30, 45, 60, 90, 120, 180]);
   const [error, setError] = useState("");
   const timer = useRef(null);
@@ -22,6 +25,7 @@ export function useFilmOptions(enabled = true) {
     if (!enabled || options) return;
     Promise.all([api("/api/film/styles"), api("/api/film/options")]).then(([styles, saved]) => {
       setCatalog(styles); setDefaults(saved.defaults); setOptions(saved.options); setLengths(saved.seconds || lengths);
+      setEffortLevels(saved.effortLevels || { claude: ["auto"], codex: ["auto"] });
       setRankLayout(saved.rankLayout);
       setRankCounts(saved.rankCounts);
     }).catch((err) => setError(err.message));
@@ -40,12 +44,18 @@ export function useFilmOptions(enabled = true) {
     setOptions(next);
     window.dispatchEvent(new CustomEvent(SYNC, { detail: next }));
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => api("/api/film/options", next, { method: "PUT" }).catch(() => {}), 400);
+    // 모델을 빠르게 바꿔도 마지막 선택이 먼저 보낸 요청에 덮이지 않게 합니다.
+    const save = () => {
+      pendingSave = pendingSave.then(() => api("/api/film/options", next, { method: "PUT" }))
+        .catch(() => {});
+    };
+    if (key === "efforts" || key === "agent") save();
+    else timer.current = setTimeout(save, 400);
   };
   // auto 목소리가 실제로 어떤 목소리인지(미리 듣기·요약용)
   const engineInfo = catalog?.engines?.[options?.engine];
   const voiceId = options?.voice === "auto" ? engineInfo?.default_voice : options?.voice;
-  return { catalog, options: options && { ...options, style }, defaults, rankLayout, rankCounts, lengths, change, error, voiceId };
+  return { catalog, effortLevels, options: options && { ...options, style, reasoning_effort: options.efforts?.[options.agent] || "auto" }, defaults, rankLayout, rankCounts, lengths, change, error, voiceId };
 }
 
 const mark = (on) => on ? " (기본)" : "";
@@ -93,9 +103,12 @@ export function FilmOptions({ film, footage = false, batch = false, sourceDurati
     <label>작업 모델<select value={options.agent} onChange={(e) => change("agent", e.target.value)}>
       <option value="claude">Claude{personal("claude")}{mark(defaults?.agent === "claude")}</option>
       <option value="codex">Codex{personal("codex")}{mark(defaults?.agent === "codex")}</option></select></label>
-    <label>화면<select value={footage ? "9:16" : options.aspect} disabled={footage || film.longform} onChange={(e) => change("aspect", e.target.value)}>
-      <option value="9:16">세로 9:16{mark(defaults?.aspect === "9:16")}</option>
-      <option value="16:9">가로 16:9{mark(defaults?.aspect === "16:9")}</option></select></label>
+    <label>추론 모드<select value={options.reasoning_effort}
+      onChange={(e) => change("efforts", { ...options.efforts, [options.agent]: e.target.value })}>
+      {film.effortLevels[options.agent].map((level) => <option key={level} value={level}>{effortLabels[level]}</option>)}
+    </select></label>
+    {options.reasoning_effort !== "auto" && <small className="wide muted">높은 강도는 시간과 사용량이 늘 수 있습니다. 지원 범위는 모델마다 다릅니다.</small>}
+    {options.reasoning_effort !== "auto" && personal(options.agent) && <small className="wide muted">내 PC에서 추론 모드를 쓰려면 최신 AI 연결 앱이 필요합니다.</small>}
     {!ranking && <small className="wide muted">자료 조사와 {narration ? "대본 작성" : "화면 제목 작성"}은 {options.agent === "codex" ? "Codex" : "Claude"}가 맡습니다.</small>}
     {!footage && <div className="wide film-options-style">
       <label>스타일<select value={options.style} onChange={(e) => change("style", e.target.value)}>
@@ -109,6 +122,9 @@ export function FilmOptions({ film, footage = false, batch = false, sourceDurati
       onSelect={(slug) => { change("style", slug); setSamples(false); }} /></div>}
     {!footage && chosen && <small className="muted wide">{chosen.line}</small>}
     {children}
+    <label className={sourceDuration || film.longform ? "wide" : ""}>화면<select value={footage ? "9:16" : options.aspect} disabled={footage || film.longform} onChange={(e) => change("aspect", e.target.value)}>
+      <option value="9:16">세로 9:16{mark(defaults?.aspect === "9:16")}</option>
+      <option value="16:9">가로 16:9{mark(defaults?.aspect === "16:9")}</option></select></label>
     {film.longform && <label className="wide">목표 길이 (분)
       <input required type="number" min="4" step="1" value={film.minutes} onChange={(e) => film.setMinutes(e.target.value)} />
       <small className="muted">4분부터 원하는 분량을 입력하세요. 실제 길이는 내레이션 속도에 따라 달라집니다. 길수록 제작 시간과 AI 사용량이 늘어납니다.</small>
@@ -117,7 +133,7 @@ export function FilmOptions({ film, footage = false, batch = false, sourceDurati
       <option value="auto">AI 판단{batch ? " (아이템마다)" : " (자료 분량에 맞춤)"}{mark(defaults?.seconds === "auto")}</option>
       {lengths.filter((value) => !footage || value <= 180).map((value) => <option key={value} value={value}>{value > 180 ? value / 60 + "분" : value + "초"}{mark(defaults?.seconds === value)}</option>)}</select></label>}
     {narration && <>
-    <label>음성 엔진<select value={options.engine} onChange={(e) => change("engine", e.target.value)}>
+    <label className="wide">음성 엔진<select value={options.engine} onChange={(e) => change("engine", e.target.value)}>
       <option value="voicestudio">Voice Studio{mark(defaults?.engine === "voicestudio")}</option>
       <option value="elevenlabs">{elevenName}{mark(defaults?.engine === "elevenlabs")}</option></select></label>
     <div className="wide film-options-voice">
@@ -137,6 +153,6 @@ export function FilmOptions({ film, footage = false, batch = false, sourceDurati
 
 // 제작 요청에 실을 값(한 편 만들기)
 export function filmPayload(options, footage) {
-  return { autopilot: options.autopilot, agent: options.agent, style: footage ? "auto" : options.style,
+  return { autopilot: options.autopilot, agent: options.agent, reasoning_effort: options.reasoning_effort, style: footage ? "auto" : options.style,
     aspect: footage ? "9:16" : options.aspect, seconds: options.seconds, engine: options.engine, voice: options.voice };
 }

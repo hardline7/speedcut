@@ -8,7 +8,7 @@ import secrets
 import time
 from uuid import uuid4
 
-from speedcut import db
+from speedcut import db, reasoning
 from speedcut.project import ProjectError
 
 PROVIDERS = ("claude", "codex", "grok", "gemini")
@@ -154,11 +154,11 @@ def claim(worker):
         row = conn.execute("""UPDATE ai_tasks SET claimed=true WHERE id=(
             SELECT id FROM ai_tasks WHERE worker=%s AND NOT claimed AND expires_at>now()
             ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-            RETURNING id,agent,prompt,search,extract(epoch from expires_at-now())""", (worker,)).fetchone()
+            RETURNING id,agent,prompt,search,extract(epoch from expires_at-now()),reasoning_effort""", (worker,)).fetchone()
         if row:
             files = [f[0] for f in conn.execute("SELECT name FROM ai_task_files WHERE task=%s", (row[0],))]
             return {"id": row[0], "agent": row[1], "prompt": row[2], "search": row[3], "timeout": max(1, int(row[4])),
-                    "files": files}
+                    "files": files, "effort": row[5]}
 
 
 def media(worker, task, name):
@@ -190,10 +190,10 @@ def ask(worker, name, prompt, timeout, *, search=False, test=False, files=None):
     key = uuid4().hex
     with db.connect() as conn:
         conn.execute("DELETE FROM ai_tasks WHERE expires_at<=now()")
-        count = conn.execute("""INSERT INTO ai_tasks(id,worker,agent,prompt,search,expires_at)
-            SELECT %s,w.id,%s,%s,%s,now()+%s FROM ai_workers w JOIN users u ON u.id=w.user_id
+        count = conn.execute("""INSERT INTO ai_tasks(id,worker,agent,prompt,search,reasoning_effort,expires_at)
+            SELECT %s,w.id,%s,%s,%s,%s,now()+%s FROM ai_workers w JOIN users u ON u.id=w.user_id
             WHERE w.id=%s AND u.name=%s AND NOT u.disabled AND (%s OR %s=ANY(w.enabled))""",
-                             (key, name, prompt, search, timedelta(seconds=timeout), worker["id"],
+                             (key, name, prompt, search, reasoning.current(name), timedelta(seconds=timeout), worker["id"],
                               ACTOR.get(), test, name)).rowcount
         if not count:
             raise ProjectError("개인 AI 연결이 변경됐습니다.")

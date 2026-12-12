@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS ai_task_files (
     content BYTEA NOT NULL,
     PRIMARY KEY (task, name)
 );
+ALTER TABLE ai_tasks ADD COLUMN IF NOT EXISTS reasoning_effort TEXT;
 CREATE INDEX IF NOT EXISTS ai_tasks_worker ON ai_tasks(worker, created_at);
 CREATE TABLE IF NOT EXISTS mcp_tokens (
     id          TEXT PRIMARY KEY,
@@ -134,6 +135,7 @@ ALTER TABLE render_workers ADD COLUMN IF NOT EXISTS concat_native BOOLEAN NOT NU
 ALTER TABLE render_workers ADD COLUMN IF NOT EXISTS concat_scenes BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE render_workers ADD COLUMN IF NOT EXISTS concat_open BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE render_workers ADD COLUMN IF NOT EXISTS concat_seen TIMESTAMPTZ;
+ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS reasoning_effort TEXT;
 ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS target_worker TEXT;
 ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS concat_result JSONB;
 ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS tts_key_id TEXT REFERENCES tts_api_keys(id) ON DELETE CASCADE;

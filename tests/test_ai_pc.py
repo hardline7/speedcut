@@ -109,11 +109,14 @@ def test_pair_claim_revoke_and_user_isolation(accounts, monkeypatch):
 
         def submit():
             ai_pc.ACTOR.set(users[0])
-            return agents.ask_any("codex", "sample script", timeout=6)
+            from speedcut import reasoning
+            with reasoning.use("codex", "ultra"):
+                return agents.ask_any("codex", "sample script", timeout=6)
 
         monkeypatch.setattr(agents, "executable", lambda _: pytest.fail("unexpected server call"))
         future = executor.submit(submit)
-        assert respond()["prompt"] == "sample script"
+        job = respond()
+        assert job["prompt"] == "sample script" and job["effort"] == "ultra"
         assert future.result() == '{"ok":true}'
     assert first.request("DELETE", base, json={}).is_success
     assert first.post(route+"poll", headers=mine, json=report).status_code == 401

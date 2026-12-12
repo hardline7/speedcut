@@ -13,7 +13,8 @@ TEST_DB = os.environ.get("SPEEDCUT_TEST_DATABASE_URL")
 def test_options_fall_back_to_one_set_of_defaults_and_drop_bad_values(tmp_path, monkeypatch):
     monkeypatch.delenv("SPEEDCUT_DATABASE_URL", raising=False)
     assert options.load(tmp_path) == options.DEFAULTS
-    assert options.DEFAULTS == {"autopilot": True, "agent": "claude", "style": "auto", "aspect": "9:16",
+    assert options.DEFAULTS == {"efforts": {"claude": "auto", "codex": "auto"},
+                                "autopilot": True, "agent": "claude", "style": "auto", "aspect": "9:16",
                                 "seconds": "auto", "engine": "voicestudio", "voice": "auto"}
     saved = options.save(tmp_path, {"agent": "codex", "seconds": 45, "aspect": "1:1", "engine": "x", "extra": 1})
     assert saved == {**options.DEFAULTS, "agent": "codex", "seconds": 45}
@@ -62,3 +63,58 @@ def test_options_live_in_the_database_on_the_server(tmp_path, monkeypatch):
     assert options.load(tmp_path) == options.DEFAULTS
     options.save(tmp_path, {"voice": "vs:abc", "seconds": 90})
     assert options.load(tmp_path)["voice"] == "vs:abc" and not (tmp_path / "film-options.json").exists()
+
+
+def test_reasoning_is_per_model_and_validated_before_creation(tmp_path, monkeypatch):
+    from dashboard.server import IdeaSettings, NewProject
+    from speedcut.film.pipeline import Brief
+
+    monkeypatch.delenv("SPEEDCUT_DATABASE_URL", raising=False)
+    saved = {"claude": "xhigh", "codex": "ultra"}
+    options.save(tmp_path, {"efforts": saved})
+    assert options.load(tmp_path)["efforts"] == saved
+    assert options.clean({"efforts": {"claude": "ultra", "codex": "--bad"}})["efforts"] == options.DEFAULTS["efforts"]
+    for model, kwargs in [(IdeaSettings, {}), (NewProject, {"id": "test"}), (Brief, {"title": "t", "topic": "test"})]:
+        assert model(**kwargs).reasoning_effort == "auto"
+        for name, level in saved.items():
+            assert model(agent=name, reasoning_effort=level, **kwargs).reasoning_effort == level
+        with pytest.raises(ValueError):
+            model(agent="claude", reasoning_effort="ultra", **kwargs)
+
+
+@pytest.mark.parametrize("agent,effort", [("codex", "ultra"), ("claude", "max")])
+def test_reasoning_scoped_to_project_and_applied_to_all_stages(tmp_path, monkeypatch, agent, effort):
+    from speedcut import agents, reasoning
+    from speedcut.film import direct
+    from speedcut.project import Project
+    from tests.test_film import _stub_film
+
+    work = _stub_film(monkeypatch, [])
+    project = Project(tmp_path / "projects" / "effort")
+    work.initialize(project, work.Brief(title="Test", topic="test", agent=agent, reasoning_effort=effort, autopilot=False))
+    seen = []
+    monkeypatch.setattr(agents, "executable", lambda name: name)
+    monkeypatch.setattr(direct.lemo, "library", lambda: tmp_path)
+
+    def observe(fn):
+        def wrapped(*args, **kwargs):
+            assert reasoning.current(agent) == effort
+            assert reasoning.current("claude" if agent == "codex" else "codex") is None
+            seen.append(direct._command(agent, "test", tmp_path) if "lead" in kwargs else agents.model_flags(agent))
+            return fn(*args, **kwargs)
+        return wrapped
+
+    monkeypatch.setattr(work.research, "collect_animation", observe(work.research.collect_animation))
+    monkeypatch.setattr(work.writer, "write", observe(work.writer.write))
+    monkeypatch.setattr(direct, "render", observe(direct.render))
+    work.run(project)
+    assert reasoning.current(agent) is None
+    for _ in range(3):
+        work.approve(project)
+        assert reasoning.current(agent) is None
+    assert len(seen) == 3
+    for args in seen:
+        if agent == "claude":
+            assert args.count("--effort") == 1 and args[args.index("--effort") + 1] == effort
+        else:
+            assert [arg for arg in args if arg.startswith("model_reasoning_effort=")] == [f"model_reasoning_effort={effort}"]

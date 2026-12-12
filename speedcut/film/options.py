@@ -8,13 +8,30 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 
-from speedcut import db
+from pydantic import BaseModel, field_validator
+
+from speedcut import db, reasoning
 from speedcut.project import atomic_text, json_text
+
+
+class WorkModel(BaseModel):
+    agent: Literal["claude", "codex"] = "claude"
+    reasoning_effort: str = "auto"
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def check_effort(cls, value, info):
+        if value not in reasoning.LEVELS.get(info.data.get("agent"), ()):
+            raise ValueError("이 작업 모델에서 사용할 수 없는 추론 모드입니다.")
+        return value
+
 
 DEFAULTS = {
     "autopilot": True,          # 오토파일럿
     "agent": "claude",          # 작업 모델
+    "efforts": {name: "auto" for name in reasoning.LEVELS},
     "style": "auto",            # AI 추천
     "aspect": "9:16",           # 세로
     "seconds": "auto",          # AI 판단
@@ -33,6 +50,10 @@ def clean(value) -> dict:
         out["autopilot"] = value["autopilot"]
     if value.get("agent") in ("claude", "codex"):
         out["agent"] = value["agent"]
+    saved = value.get("efforts")
+    if isinstance(saved, dict):
+        out["efforts"] = {name: saved.get(name) if saved.get(name) in levels else "auto"
+                          for name, levels in reasoning.LEVELS.items()}
     if value.get("aspect") in ("9:16", "16:9"):
         out["aspect"] = value["aspect"]
     seconds = value.get("seconds")

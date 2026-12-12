@@ -35,6 +35,7 @@ from speedcut.core.state_manager import StateManager
 from speedcut.edit import style as edit_style
 from speedcut.film.footage import MAX_UPLOADS, ClipTrim
 from speedcut.film import ideas, script_assistant, site_search
+from speedcut.film.options import WorkModel
 from speedcut.film.pipeline import ScriptEdit, save_script, script_needs_staging, script_pending_path, stage_script
 from speedcut.film.ranking import MAX_ITEMS as MAX_RANK_ITEMS, MIN_ITEMS as MIN_RANK_ITEMS, RankLabel, Setup as RankingSetup
 from speedcut.gen.assets import AUDIO_TYPES, IMAGE_TYPES, VIDEO_TYPES, LIBRARY_CATEGORIES, library_root, resolve_asset
@@ -65,7 +66,7 @@ class UploadedClip(ClipTrim):
     assigned_label: RankLabel = ""
 
 
-class NewProject(BaseModel):
+class NewProject(WorkModel):
     id: str = Field(pattern=data.PROJECT_ID.pattern)
     mode: Literal["longform", "shorts", "gen", "film"] = "longform"
     title: str = Field(default="", max_length=150)
@@ -83,7 +84,6 @@ class NewProject(BaseModel):
     voice: str = Field(default="auto", max_length=60)    # auto: 고른 음성 엔진의 기본 목소리
     engine: Literal["voicestudio", "elevenlabs"] = "voicestudio"
     autopilot: bool = True
-    agent: Literal["claude", "codex"] = "claude"
     shorts_workflow: Literal["edit", "footage", "ranking"] = "edit"
     clips: list[UploadedClip] = Field(default_factory=list, max_length=MAX_RANK_ITEMS)
     ranking: RankingSetup | None = None
@@ -128,14 +128,13 @@ class CompetitorChannel(BaseModel):
     channel: str = Field(min_length=1, max_length=500)
 
 
-class IdeaSettings(BaseModel):
+class IdeaSettings(WorkModel):
     autopilot: bool = True
     aspect: Literal["9:16", "16:9"] = "9:16"
     seconds: Annotated[int, Field(ge=20)] | Literal["auto"] = "auto"   # auto: AI가 아이템마다 판단
     voice: str | None = Field(default="auto", max_length=60)   # auto: 고른 엔진의 기본 목소리(ElevenLabs면 토막 뉴스는 Jisoo)
     engine: Literal["voicestudio", "elevenlabs"] = "voicestudio"
     style: str = Field(default="auto", max_length=60)
-    agent: Literal["claude", "codex"] = "claude"   # 애니메이션 작업 모델
 
 
 class IdeaBatch(BaseModel):
@@ -744,6 +743,7 @@ def create_app(home: Path | None = None) -> FastAPI:
                         style="auto" if use_footage else body.style, aspect="9:16" if use_footage else body.aspect,
                         seconds=60 if auto_length else body.seconds, seconds_auto=auto_length,
                         voice=voice, autopilot=True if rank_mode else body.autopilot, agent=body.agent,
+                        reasoning_effort=body.reasoning_effort,
                         presentation="footage" if use_footage else "animation",
                         channel_label=channel_label, audio_mode=audio_mode, duration_mode=duration_mode,
                         ranking=body.ranking if rank_mode else None,
@@ -1417,7 +1417,7 @@ def create_app(home: Path | None = None) -> FastAPI:
         from speedcut.film import options, ranking
 
         return {"defaults": options.DEFAULTS, "options": options.load(base), "seconds": list(options.SECONDS),
-                "rankLayout": ranking.OVERLAY,
+                "effortLevels": options.reasoning.LEVELS, "rankLayout": ranking.OVERLAY,
                 "rankCounts": {"min": ranking.MIN_ITEMS, "default": ranking.DEFAULT_ITEMS, "max": ranking.MAX_ITEMS}}
 
     @app.put("/api/film/options")
@@ -1445,7 +1445,8 @@ def create_app(home: Path | None = None) -> FastAPI:
         return result
 
     @app.get("/api/worker/next")
-    async def worker_next(request: Request, wait: int = 25, concat_only: bool = False, concat_version: str | None = None,
+    async def worker_next(request: Request, wait: int = 25, effort_supported: bool = False,
+                          concat_only: bool = False, concat_version: str | None = None,
                           concat_mode: Literal["window", "headless"] = "headless", concat_native: bool = False,
                           concat_scenes: bool = False, concat_open: bool = False, concat_sync: bool = False):
         worker = request.state.worker
@@ -1462,6 +1463,10 @@ def create_app(home: Path | None = None) -> FastAPI:
             else:
                 job = await asyncio.to_thread(renderq.claim, worker)
             if job:
+                if job.get("effort") and not effort_supported:
+                    await asyncio.to_thread(renderq.add_log, job["id"], worker, [
+                        f"{worker}의 렌더 워커는 추론 모드를 지원하지 않아 애니메이션에 기본값을 사용합니다. 워커를 업데이트하세요."
+                    ])
                 await asyncio.to_thread(auth.audit, "worker.claim", user=worker, detail={"job": job["id"], "project": job["project"]})
                 return job
             if concat_only and concat_sync and (pending := await asyncio.to_thread(delivery.next, worker)):

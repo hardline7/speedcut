@@ -20,7 +20,7 @@ from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from speedcut import renderq
+from speedcut import reasoning, renderq
 from speedcut.project import ProjectError, speedcut_home
 
 SERVICE = "speedcut-worker"
@@ -207,11 +207,15 @@ def handle(client: Client, job: dict, *, concat_mode: Literal["window", "headles
             asked = json.loads((folder / "request.json").read_text(encoding="utf-8"))
             made = voicestudio.synthesize_here(asked["script"], folder, asked["voice"], float(asked.get("speed") or 1), log=send)
             (folder / "result.json").write_text(json.dumps(made, ensure_ascii=False), encoding="utf-8")
-        elif job["kind"] == "revise":
-            direct.revise(folder, job.get("request") or "", log=send, lead=lead, cancelled=cancelled)
         else:
-            direct.render(folder, (folder / "BRIEF.md").read_text(encoding="utf-8"), log=send, lead=lead,
-                          cancelled=cancelled, concat_visual=(job.get("request") or "").startswith("concat:"))
+            with reasoning.use(lead, job.get("effort")):
+                if reasoning.current(lead):
+                    send(f"{lead} · 추론 모드 {reasoning.current(lead)}")
+                if job["kind"] == "revise":
+                    direct.revise(folder, job.get("request") or "", log=send, lead=lead, cancelled=cancelled)
+                else:
+                    direct.render(folder, (folder / "BRIEF.md").read_text(encoding="utf-8"), log=send, lead=lead,
+                                  cancelled=cancelled, concat_visual=(job.get("request") or "").startswith("concat:"))
         if send.cancelled:
             raise ProjectError("서버가 작업을 취소했습니다.")
         result = folder.parent / f"result-{job['id']}.tar.gz"
@@ -324,7 +328,7 @@ def run(url: str | None = None, *, once: bool = False, concat_only: bool = False
                         print(f"Concat MCP 연결 대기 · {hint}", flush=True)
                 concat_version = checked
                 next_concat_check = time.monotonic() + 30
-            endpoint = "/api/worker/next?wait=25" + (f"&concat_only=1&concat_mode={concat_mode}&concat_native=1&concat_scenes=1&concat_sync=1"
+            endpoint = "/api/worker/next?wait=25&effort_supported=1" + (f"&concat_only=1&concat_mode={concat_mode}&concat_native=1&concat_scenes=1&concat_sync=1"
                                                     if concat_only else "")
             if concat_only and concat_mode == "window":
                 endpoint += "&concat_open=1"

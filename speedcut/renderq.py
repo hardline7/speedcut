@@ -16,7 +16,7 @@ import tarfile
 import time
 import uuid
 
-from speedcut import db
+from speedcut import db, reasoning
 from speedcut.project import ProjectError, speedcut_home
 
 SKIP = {".venv", "node_modules", "__pycache__", ".git"}
@@ -140,10 +140,12 @@ def submit(folder: Path, kind: str, lead: str, request: str | None = None, proje
         if not target_worker:
             raise ProjectError("Concat 작업을 보낼 PC를 선택해 주세요.")
         return _submit_concat(folder, project, lead, request, target_worker, kind)
+    effort = reasoning.current(lead) if kind in ("render", "revise") else None
     with db.connect() as conn:
         row = conn.execute("SELECT id, status FROM render_jobs WHERE project = %s AND kind = %s "
                            "AND request IS NOT DISTINCT FROM %s AND status IN ('queued', 'claimed', 'done') "
-                           "ORDER BY created_at DESC LIMIT 1", (project, kind, request)).fetchone()
+                           "AND lead = %s AND reasoning_effort IS NOT DISTINCT FROM %s "
+                           "ORDER BY created_at DESC LIMIT 1", (project, kind, request, lead, effort)).fetchone()
         # 아직 하는 중이거나, 끝났는데 결과를 아무도 가져가지 않은 작업(결과 파일이 남아 있음)
         if row and (job_dir(row[0]) / ("result.tar.gz" if row[1] == "done" else "input.tar.gz")).is_file():
             return row[0], True
@@ -153,8 +155,8 @@ def submit(folder: Path, kind: str, lead: str, request: str | None = None, proje
         # 같은 프로젝트·같은 종류의 예전 작업은 취소합니다(BGM은 렌더와 함께 대기열에 있어야 하므로 종류가 다르면 둡니다)
         conn.execute("UPDATE render_jobs SET status = 'cancelled', finished_at = now() "
                      "WHERE project = %s AND kind = %s AND status IN ('queued', 'claimed')", (project, kind))
-        conn.execute("INSERT INTO render_jobs(id, project, kind, lead, request) VALUES (%s, %s, %s, %s, %s)",
-                     (job_id, project, kind, lead, request))
+        conn.execute("INSERT INTO render_jobs(id, project, kind, lead, request, reasoning_effort) "
+                     "VALUES (%s, %s, %s, %s, %s, %s)", (job_id, project, kind, lead, request, effort))
     return job_id, False
 
 
@@ -282,8 +284,8 @@ def claim(worker: str, *, concat: bool = False, concat_only: bool = False, layer
                 return None
             conn.execute("UPDATE render_jobs SET status = 'claimed', worker = %s, claimed_at = now(), heartbeat_at = now() "
                          "WHERE id = %s", (worker, row[0]))
-        job = conn.execute("SELECT id, project, kind, lead, request FROM render_jobs WHERE id = %s", (row[0],)).fetchone()
-    return dict(zip(("id", "project", "kind", "lead", "request"), job))
+        job = conn.execute("SELECT id, project, kind, lead, request, reasoning_effort FROM render_jobs WHERE id = %s", (row[0],)).fetchone()
+    return dict(zip(("id", "project", "kind", "lead", "request", "effort"), job))
 
 
 def cancel_project(project: str) -> bool:

@@ -80,8 +80,12 @@ def test_server_hands_render_to_pc_worker_and_gets_result(tmp_path, monkeypatch)
     assert client.get("/api/worker/next?wait=0", headers={"Authorization": "Bearer scw_wrong"}).status_code == 401
 
     logs, result = [], {}
-    waiter = threading.Thread(target=lambda: result.setdefault("final", renderq.wait(film, "render", "claude", None,
-                                                                                     log=logs.append, poll=0.2)))
+    def wait_for_render():
+        from speedcut import reasoning
+        with reasoning.use("claude", "max"):
+            result["final"] = renderq.wait(film, "render", "claude", None, log=logs.append, poll=0.2)
+
+    waiter = threading.Thread(target=wait_for_render)
     waiter.start()
     auth = {"Authorization": f"Bearer {token}"}
     job = None
@@ -91,6 +95,7 @@ def test_server_hands_render_to_pc_worker_and_gets_result(tmp_path, monkeypatch)
             job = reply.json()
             break
     assert job and job["project"] == "p1" and job["kind"] == "render"
+    assert job["effort"] == "max"
     with tarfile.open(fileobj=io.BytesIO(client.get(f"/api/worker/jobs/{job['id']}/input", headers=auth).content)) as tar:
         assert tar.getnames() == ["BRIEF.md"]
     assert client.post(f"/api/worker/jobs/{job['id']}/log", json={"lines": ["렌더 중 50%"]}, headers=auth).json() == {"cancelled": False}

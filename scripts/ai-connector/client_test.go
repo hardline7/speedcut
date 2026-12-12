@@ -31,6 +31,9 @@ func TestFakeCLI(t *testing.T) {
 		os.Exit(3)
 	}
 	args := os.Args
+	if want := os.Getenv("SPEEDCUT_EXPECT_EFFORT"); want != "" && !strings.Contains(strings.Join(args, " "), want) {
+		os.Exit(7)
+	}
 	if slices.Contains(args, "--prompt-file") || slices.Contains(args, "--sandbox") && !slices.Contains(args, "exec") {
 		if b, err := os.ReadFile("prompt.txt"); err != nil || !strings.Contains(string(b), "ok") {
 			os.Exit(4)
@@ -66,6 +69,25 @@ func TestCommands(t *testing.T) {
 	}
 	if _, err := execute("", job{Agent: "gemini", Files: []string{"../video.mp4"}, Timeout: 10}, program{exe}); err == nil {
 		t.Fatal("unsafe path")
+	}
+}
+
+func TestEffort(t *testing.T) {
+	t.Setenv("SPEEDCUT_CLI_TEST", "yes")
+	exe, _ := os.Executable()
+	cli := program{exe, "-test.run=TestFakeCLI", "--"}
+	for name, level := range map[string]string{"claude": "max", "codex": "ultra"} {
+		want := "--effort " + level
+		if name == "codex" {
+			want = "model_reasoning_effort=" + level
+		}
+		t.Setenv("SPEEDCUT_EXPECT_EFFORT", want)
+		if _, err := execute("", job{Agent: name, Effort: level, Timeout: 10, Prompt: "ok", Search: true}, cli); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := execute("", job{Agent: "claude", Effort: "ultra", Timeout: 10}, cli); err != invalid {
+		t.Fatal("invalid effort")
 	}
 }
 

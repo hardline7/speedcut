@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 import shutil
@@ -14,7 +14,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from speedcut import agents, filelock, notify
+from speedcut import agents, filelock, notify, reasoning
+from speedcut.film.options import WorkModel
 from speedcut.core.state_manager import StateManager
 from speedcut.film import bgm, direct, footage, lemo, music, ranking, research, script as writer, script_scenes, timeline, voice as narrator
 from speedcut.film.ranking import Setup as RankingSetup
@@ -28,7 +29,7 @@ MAX_EDIT_LINES = 500  # 대본 전체 길이가 아니라 한 번에 추가할 �
 AudioMode = Literal["source", "music", "narration"]
 
 
-class Brief(BaseModel):
+class Brief(WorkModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=150)
@@ -42,7 +43,6 @@ class Brief(BaseModel):
     voice: str = narrator.DEFAULT_VOICE
     autopilot: bool = True   # False면 자료 조사·대본·음성마다 멈추고 사용자 확인을 받습니다.
     format: str = Field(default="explainer", pattern=r"^(explainer|news)$")   # news: 토막 뉴스
-    agent: str = Field(default="claude", pattern=r"^(claude|codex)$")   # 자료 조사·대본 작성·애니메이션 제작에 사용할 작업 모델
     presentation: str = Field(default="animation", pattern=r"^(animation|footage)$")
     find_clips: bool = False
     channel_label: str = Field(default="", max_length=40)
@@ -192,7 +192,7 @@ def _voice_key(revision: str, brief: Brief, timeline_frames: int | None) -> str:
 
 
 def run(project: Project, *, force_render: bool = False, script_refresh: dict | None = None) -> None:
-    with (project.locked() if script_refresh is None else nullcontext()):
+    with (project.locked() if script_refresh is None else nullcontext()), ExitStack() as scope:
         manager = StateManager(project)
         state = manager.load()
         if state.mode != "film":
@@ -204,7 +204,10 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
             agent = brief.agent
             uploads = _extra(state, "film_clips", [])
             log = _log(manager)
-            manager.begin(state, {"agent": agent})
+            scope.enter_context(reasoning.use(agent, brief.reasoning_effort))
+            manager.begin(state, {"agent": agent, "reasoning_effort": brief.reasoning_effort})
+            if reasoning.current(agent):
+                log(f"{agents.AGENTS[agent]['label']} · 추론 모드 {brief.reasoning_effort}")
             started = time.monotonic()
             notify.film_started(project.root.name, brief.title)
             film = project.root / "film"
@@ -230,7 +233,8 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                 manager.save(state)
             found = project.work / "film_research.json"
             notes = project.output / "research.md"
-            source_key = [brief.topic, brief.link]
+            effort_key = ["effort", brief.reasoning_effort] if reasoning.current(agent) else []
+            source_key = [brief.topic, brief.link, *effort_key]
             idea = _extra(state, "film_idea", {})
             seeds = list(dict.fromkeys([*brief.research_links, *idea.get("sources", [])]))
             article = project.work / "film_article.json" if idea.get("category") == "article" else None
@@ -305,7 +309,7 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                                   seconds=max(1, round(timeline_frames / footage.FPS)), seconds_auto=False)
             plan = project.work / "film_script.json"
             script_key = [file_hash(found), brief.style, brief.aspect, "auto" if brief.seconds_auto else brief.seconds]
-            script_options = ["news"] if brief.format == "news" else []
+            script_options = (["news"] if brief.format == "news" else []) + effort_key
             if live_action:
                 script_options.append(clip_ids)
             if locked_duration:
@@ -416,7 +420,7 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                 return
 
             final = project.output / "final.mp4"
-            render_key = [file_hash(plan), file_hash(take), style, brief.aspect]
+            render_key = [file_hash(plan), file_hash(take), style, brief.aspect, *effort_key]
             clips = findings.get("clips", []) if live_action else []
             rendered_files = [final]
             if live_action:
@@ -552,7 +556,9 @@ def _render_animation_concat(project, manager, state, brief, script, voice, styl
     film = project.root / "film"
     clean = film / "concat-visual.mp4"
     timing_path = film / script_scenes.TIMING_FILE
-    inputs = data_hash([brief.model_dump(exclude={"broll_refs"}), script, voice, style, file_hash(notes)])
+    # Preserve animation caches created before per-project reasoning was available.
+    ignored = {"broll_refs"} if brief.reasoning_effort != "auto" else {"broll_refs", "reasoning_effort"}
+    inputs = data_hash([brief.model_dump(exclude=ignored), script, voice, style, file_hash(notes)])
     reusable = _has_concat_background(project, state)
     saved = _read(timing_path) if timing_path.is_file() else {}
     manifest = saved.get("timing") if reusable and saved.get("input") == inputs and not force else None
@@ -1152,7 +1158,8 @@ def revise(project: Project, request: str) -> None:
             with manager.step(state, RENDER, data_hash([render.input_hash, number, request]), [final], force=True):
                 agent = (state.model_extra.get("film_brief") or {}).get("agent") or "claude"
                 request += "\n\n본편 장면과 모션 그래픽으로 구성하세요. 외부 사진·영상과 기사 캡처를 삽입하지 마세요."
-                made = direct.revise(film, request, log=log, lead=agent)
+                with reasoning.use(agent, state.film_brief.get("reasoning_effort")):
+                    made = direct.revise(film, request, log=log, lead=agent)
                 previous_bgm = _extra(state, "film_bgm", {}) or {}
                 setattr(state, "film_bgm", bgm.apply(made, final, previous_bgm.get("mood"), track=previous_bgm.get("track"), log=log))
             _publish(project, manager, state, script, voice, script["styles"][0],
@@ -1210,6 +1217,7 @@ def create_batch(home, items: list[dict], settings: dict) -> list[str]:
                       aspect=settings.get("aspect") or "9:16", seconds=seconds, voice=voice, format=kind,
                       concat_editable=renderq.enabled(),
                       autopilot=settings.get("autopilot", True) is not False,
+                      reasoning_effort=settings.get("reasoning_effort", "auto"),
                       agent=settings.get("agent") if settings.get("agent") in ("claude", "codex") else "claude")
         slot = index
         root = home / "projects" / project_id(item["title"], slot)

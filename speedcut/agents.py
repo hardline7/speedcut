@@ -17,7 +17,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Lock
 
-from speedcut import ai_pc
+from speedcut import ai_pc, reasoning
 from speedcut.project import ProjectError, atomic_text, json_text, speedcut_home
 
 AGENTS = {
@@ -31,13 +31,15 @@ DEFAULT = {"writer": "claude", "auto": False}
 TIMEOUT = 900
 
 
-# Omit model and effort flags unless the installation explicitly overrides them.
-def model_flags(name: str) -> list[str]:
+# Project settings take priority over installation and CLI defaults.
+def model_flags(name: str, *, animation=False) -> list[str]:
     model = os.getenv(f"SPEEDCUT_{name.upper()}_MODEL", "").strip()
     if name == "claude":
-        return ["--model", model] if model else []
+        value = reasoning.current(name) or ("high" if animation else None)
+        flags = ["--model", model] if model else []
+        return flags + (["--effort", value] if value else [])
     if name == "codex":
-        effort = os.getenv("SPEEDCUT_CODEX_EFFORT", "").strip()
+        effort = reasoning.current(name) or os.getenv("SPEEDCUT_CODEX_EFFORT", "").strip()
         flags = ["-m", model] if model else []
         if effort:
             flags.extend(["-c", f"model_reasoning_effort={effort}"])

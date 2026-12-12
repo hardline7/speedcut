@@ -70,10 +70,10 @@ func send(route, token string, body data, dst any) error {
 }
 
 type job struct {
-	ID, Agent, Prompt string
-	Files             []string
-	Search            bool
-	Timeout           int
+	ID, Agent, Prompt, Effort string
+	Files                     []string
+	Search                    bool
+	Timeout                   int
 }
 
 type provider struct {
@@ -136,6 +136,21 @@ func execute(token string, j job, p program) (string, error) {
 		}
 	}
 	args := append([]string(nil), spec.run...)
+	if j.Effort != "" {
+		switch j.Effort {
+		case "low", "medium", "high", "xhigh", "max", "ultra":
+		default:
+			return "", invalid
+		}
+		switch {
+		case j.Agent == "claude" && j.Effort != "ultra":
+			args = append(args, "--effort", j.Effort)
+		case j.Agent == "codex":
+			args = append([]string{"exec", "-c", "model_reasoning_effort=" + j.Effort}, args[1:]...)
+		default:
+			return "", invalid
+		}
+	}
 	if j.Search {
 		for i, arg := range args {
 			if j.Agent == "codex" && arg == `web_search="disabled"` {

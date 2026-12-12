@@ -21,7 +21,7 @@ from speedcut.project import ENGINE, ProjectError, data_hash
 
 ROOT = ENGINE
 WORKER_FILES = (
-    "speedcut/__init__.py", "speedcut/agents.py", "speedcut/ai_pc.py", "speedcut/db.py", "speedcut/filelock.py",
+    "speedcut/__init__.py", "speedcut/agents.py", "speedcut/reasoning.py", "speedcut/ai_pc.py", "speedcut/db.py", "speedcut/filelock.py",
     "speedcut/project.py", "speedcut/renderq.py",
     "speedcut/film/__init__.py", "speedcut/film/concat_edit.py", "speedcut/film/worker.py",
     "speedcut/film/concat_native.py", "speedcut/film/concat_sync.py",

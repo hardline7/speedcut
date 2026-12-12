@@ -81,6 +81,16 @@ def execute(job):
             if not job["search"]:
                 args.append("--disable-web-search")
             prompt = ""
+        effort = job.get("effort")
+        if effort:
+            if name not in ("claude", "codex") or effort not in ("low", "medium", "high", "xhigh", "max", "ultra"):
+                raise ValueError("지원하지 않는 추론 모드입니다.")
+            if name == "codex":
+                args[2:2] = ["-c", f"model_reasoning_effort={effort}"]
+            elif effort != "ultra":
+                args.extend(["--effort", effort])
+            else:
+                raise ValueError("Claude에서 지원하지 않는 추론 모드입니다.")
         if job["search"] and name == "claude":
             args[args.index("--tools") + 1] = "WebSearch,WebFetch"
             args.extend(["--allowedTools", "WebSearch", "WebFetch"])

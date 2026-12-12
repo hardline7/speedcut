@@ -250,8 +250,8 @@ def _command(agent: str, prompt: str, folder: Path) -> list[str] | None:
         return None
     lib = str(lemo.library())
     if agent == "claude":
-        return [exe, "-p", prompt, *agents.model_flags("claude"), "--permission-mode", "bypassPermissions", "--output-format", "stream-json", "--verbose",
-                "--effort", "high", "--add-dir", lib]
+        return [exe, "-p", prompt, *agents.model_flags("claude", animation=True), "--permission-mode", "bypassPermissions", "--output-format", "stream-json", "--verbose",
+                "--add-dir", lib]
     if agent == "codex":
         return [exe, "exec", *agents.model_flags("codex"), "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--json",
                 "-C", str(folder), "--add-dir", lib, prompt]
