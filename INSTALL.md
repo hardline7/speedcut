@@ -271,7 +271,7 @@ uv run --frozen python -c "from pathlib import Path; import tempfile; from speed
 ### 채널·알림·공유
 
 - 업로드, 경쟁 채널, 분석은 Google Cloud에서 YouTube Data API v3와 YouTube Analytics API를 활성화한 뒤 데스크톱 앱용 OAuth 클라이언트를 등록합니다. **업로드**에서 채널 소유자가 로그인합니다. 설치 검사 중 영상을 게시하지 마세요.
-- Telegram은 `telegram_token`과 `telegram_channel`이 필요합니다. `SPEEDCUT_NOTIFY=0`이면 사용하지 않습니다. `SPEEDCUT_DAILY_AT`과 `SPEEDCUT_ANALYTICS_AT`은 자동 검색 및 분석 시각입니다.
+- 텔레그램은 **스튜디오 설정 → 텔레그램**에서 [개인 채팅을 연결](docs/GUIDE.md#telegram)합니다. 이전에 저장한 봇 토큰은 다시 쓸 수 있습니다. 예전 채팅방 번호는 사용하지 않습니다. `SPEEDCUT_NOTIFY=0`이면 사용하지 않습니다. 자동 실행을 선택한 경우 `SPEEDCUT_DAILY_AT`과 `SPEEDCUT_ANALYTICS_AT`으로 자동 검색과 분석 시각을 설정합니다.
 - 외부 공유 링크, PC 연결, 외부 음성·음악 API는 인터넷에서 접속 가능한 HTTPS 주소와 서버 설정이 필요합니다. 공개 주소에 인증 없이 대시보드를 열지 마세요.
 
 <a id="pc-worker"></a>

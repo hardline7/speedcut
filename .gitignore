@@ -41,3 +41,8 @@ speedcut/motion/templates/_gallery/
 /assets/test_fixture/*.m4a
 /assets/test_fixture/source.json
 /assets/test_fixture/script.txt
+
+# Private Telegram connection and approval state
+.telegram-private.json
+telegram-*.json
+telegram.json

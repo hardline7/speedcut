@@ -113,7 +113,7 @@ function App() {
   const [connected, setConnected] = useState(false);
   const [projectFilter, setProjectFilter] = useState(projectFilterFromURL);
   const [projectListError, setProjectListError] = useState("");
-  const [dialog, setDialog] = useState("");
+  const [dialog, setDialog] = useState(() => new URLSearchParams(location.search).get("settings") === "telegram" ? "telegram" : "");
   const [stage, setStage] = useState(stageFromURL);
   const [stepView, setStepView] = useState(null);   // 결과를 볼 작업 진행 단계 [key, 이름]
   const [artifact, setArtifact] = useState(null);
@@ -306,7 +306,14 @@ function App() {
     }
   };
   const flow = () => { setFlowMessage(true); say("Flow / Veo · 비활성 · 준비 중"); };
-  const close = () => { setDialog(""); setArtifact(null); };
+  const close = () => {
+    if (dialog === "telegram") {
+      const url = new URL(location.href);
+      url.searchParams.delete("settings");
+      history.replaceState(history.state, "", url);
+    }
+    setDialog(""); setArtifact(null);
+  };
   const startSelftest = async (full = false) => {
     try { await begin("/api/system/self-test", { full }, { select: true }); close(); }
     catch (err) { say(err.message); }
@@ -658,7 +665,7 @@ function App() {
     {dialog === "notes" && <Suspense fallback={<Modal title="메모장" large onClose={close}>
       <p className="muted notes-loading" role="status">메모장을 불러오는 중입니다.</p>
     </Modal>}><NotesPage onClose={close} /></Suspense>}
-    {["settings", "recommend"].includes(dialog) && <Presets project={project} recommendations={dialog === "recommend"} onClose={close} notify={say} selftest={startSelftest}
+    {["settings", "recommend", "telegram"].includes(dialog) && <Presets initialTab={dialog === "telegram" ? "telegram" : "ai"} project={project} recommendations={dialog === "recommend"} onClose={close} notify={say} selftest={startSelftest}
       systemBusy={!!job} onSystemJob={(path, body, restart) => begin(path, body, { message: restart
         ? "엔진 파일을 교체했습니다. 대시보드를 다시 시작해 주세요." : "이전 완성본을 복원했습니다." })} />}
     {dialog === "takes" && project && <Modal title="대본 테이크 확인" onClose={close}>

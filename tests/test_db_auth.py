@@ -94,3 +94,41 @@ def test_secrets_live_encrypted_in_db_and_import_removes_files(database, monkeyp
     youtube.save_client(json.dumps({"installed": {"client_id": "a.apps.googleusercontent.com", "client_secret": "s"}}), home)
     assert vault.get_json("youtube_client")["client_id"] == "a.apps.googleusercontent.com"
     assert not (home / "youtube_client.json").exists()
+
+
+def test_telegram_binding_is_private_to_studio_owner(database, monkeypatch):
+    from dashboard.server import create_app
+    from speedcut import auth, db, notify, vault
+
+    auth.add_user("owner", "correct-horse-1")
+    auth.add_user("another", "correct-horse-2")
+    app = create_app(database)
+    url = "/api/telegram"
+    token = "123456:" + "x" * 32
+    vault.put("telegram_token", token)
+    vault.put("telegram_channel", "-500")
+    updates = []
+    replies = {"getMe": {"is_bot": True, "username": "example_bot"}, "getWebhookInfo": {"url": ""},
+               "getUpdates": updates}
+    monkeypatch.setattr(notify, "request_bot", lambda token, method, *args, **kwargs: replies[method])
+    monkeypatch.delenv("SPEEDCUT_NOTIFY", raising=False)
+    web = TestClient(app, base_url="http://localhost")
+    assert web.get(url).status_code == 401
+    for uid in (2, 1):
+        web.cookies.set("speedcut_session", auth.start_session(uid, None, "test"))
+        if uid == 2:
+            assert web.post(url + "/link", json={}).status_code == 403
+            assert web.post(url + "/disconnect", json={}).status_code == 403
+    assert web.get(url).json()["saved"]
+    pairing = web.post(url + "/link", json={}).json()
+    updates.append({"update_id": 1, "message": {"chat": {"type": "private", "id": 42}, "from": {"id": 42},
+                                                "text": "/start " + pairing["code"]}})
+    assert web.post(url + "/confirm", json={"code": pairing["code"]}).json()["connected"]
+    assert token not in web.get(url).text
+    with db.connect() as conn:
+        encrypted = conn.execute("SELECT ciphertext FROM secrets WHERE name='telegram_private'").fetchone()[0]
+    assert token.encode() not in encrypted
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    assert notify.settings() == (token, "42")
+    assert web.post(url + "/disconnect", json={}).is_success
+    assert not notify.settings() and not vault.get("telegram_token")

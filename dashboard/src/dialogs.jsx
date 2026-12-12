@@ -4,6 +4,7 @@ import { api, clock, FILM_REVIEW, FILM_SOURCE, link } from "./model";
 import { Icon, Modal } from "./widgets";
 import { PersonalAI, programs } from "./ai-connections";
 import { McpSettings } from "./mcp-settings";
+import { TelegramSettings } from "./telegram-settings";
 import { TtsApiSettings } from "./tts-api-settings";
 import { FilmScriptEdit } from "./film-script-edit";
 import { RequestBox } from "./request-box";
@@ -374,11 +375,11 @@ function SystemActions({ project, selftest, onJob, disabled }) {
   </div>;
 }
 
-export function Presets({ project, recommendations, onClose, notify, selftest, onSystemJob, systemBusy }) {
+export function Presets({ initialTab = "ai", project, recommendations, onClose, notify, selftest, onSystemJob, systemBusy }) {
   const [dataset, setDataset] = useState({ presets: [] });
   const [active, setActive] = useState("");
   const [options, setOptions] = useState({});
-  const [tab, setTab] = useState("ai");
+  const [tab, setTab] = useState(initialTab);
   const [error, setError] = useState("");
   useEffect(() => {
     api(recommendations ? `/api/presets/recommendations/${project.id}` : `/api/presets/preview${project ? `?id=${project.id}` : ""}`)
@@ -400,7 +401,7 @@ export function Presets({ project, recommendations, onClose, notify, selftest, o
     } catch (err) { setError(err.message); }
   };
   return <Modal title={recommendations ? "내 영상에 어울리는 스타일 팩" : "스튜디오 설정"} onClose={onClose} wide>
-    {!recommendations && <div className="tabs"><button aria-selected={tab === "ai"} onClick={() => setTab("ai")}>AI 연결</button><button aria-selected={tab === "design"} onClick={() => setTab("design")}>디자인</button><button aria-selected={tab === "system"} onClick={() => setTab("system")}>시스템</button><button aria-selected={tab === "mcp"} onClick={() => setTab("mcp")}>MCP</button><button aria-selected={tab === "tts"} onClick={() => setTab("tts")}>TTS · BGM API</button></div>}
+    {!recommendations && <div className="tabs"><button aria-selected={tab === "ai"} onClick={() => setTab("ai")}>AI 연결</button><button className="telegram-tab" aria-selected={tab === "telegram"} onClick={() => setTab("telegram")}>텔레그램</button><button aria-selected={tab === "design"} onClick={() => setTab("design")}>디자인</button><button aria-selected={tab === "system"} onClick={() => setTab("system")}>시스템</button><button aria-selected={tab === "mcp"} onClick={() => setTab("mcp")}>MCP</button><button aria-selected={tab === "tts"} onClick={() => setTab("tts")}>TTS · BGM API</button></div>}
     {recommendations ? <div className="style-recommend-grid">
       {dataset.presets.map((item) => <button className="style-recommend-card" key={item.key} disabled={!project || project.status === "RUNNING"} onClick={() => apply(item.key, {})}>
         {item.preview && <img src={item.preview} alt={`${item.name} 실제 영상 미리보기`} />}
@@ -430,7 +431,7 @@ export function Presets({ project, recommendations, onClose, notify, selftest, o
         </>}
         <button className="button primary" disabled={!project || !style?.available || project.status === "RUNNING"} onClick={() => apply(active)}>적용</button>
       </div>
-    </div> : tab === "ai" ? <PersonalAI local={<AgentConnections />} /> : tab === "tts" ? <TtsApiSettings /> : tab === "mcp" ? <McpSettings /> : <SystemActions project={project} selftest={selftest} onJob={onSystemJob} disabled={systemBusy} /> }
+    </div> : tab === "ai" ? <PersonalAI local={<AgentConnections />} /> : tab === "telegram" ? <TelegramSettings /> : tab === "tts" ? <TtsApiSettings /> : tab === "mcp" ? <McpSettings /> : <SystemActions project={project} selftest={selftest} onJob={onSystemJob} disabled={systemBusy} /> }
     {error && <div className="error-inline">{error}</div>}
   </Modal>;
 }

@@ -274,6 +274,9 @@ def create_app(home: Path | None = None) -> FastAPI:
             if data.PROJECT_ID.fullmatch(id_) and not pending.parents[1].is_symlink():
                 jobs.start(f"script-edit:{id_}", ["film", "apply-script", str(pending.parents[1])])
         Thread(target=watch_competitors, args=(stop,), daemon=True).start()
+        Thread(target=notify.run_bot, name="telegram-bot", daemon=True, args=(bot_actions, stop)).start()
+        if renderq.enabled():
+            Thread(target=watch_workers, name="worker-watch", daemon=True, args=(stop,)).start()
         if renderq.enabled():
             Thread(target=tts_api.reap_expired, args=(stop,), daemon=True).start()
         try:
@@ -286,6 +289,8 @@ def create_app(home: Path | None = None) -> FastAPI:
     app = FastAPI(title="SpeedCut Studio", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.include_router(tts_api.router)
     app.include_router(ai_connections.router)
+    from dashboard import telegram
+    telegram.install(app, base)
 
     # 서버에 둘 때는 SPEEDCUT_ALLOWED_HOSTS(쉼표 구분)에 도메인·IP를 더합니다. DB(SPEEDCUT_DATABASE_URL)가 켜져 있으면
     # 로그인이 필요하고, 사용자·세션·잠금·감사 기록은 모두 DB에 둡니다(speedcut/auth.py).
@@ -1647,13 +1652,17 @@ def create_app(home: Path | None = None) -> FastAPI:
         from speedcut.film import youtube
 
         try:
-            item = project(project_id)
+            item = film_project(project_id)
+            if data.summary(item)["status"] != "DONE":
+                return "아직 제작이 완료되지 않았습니다."
         except HTTPException:
             return "이 영상을 찾지 못했습니다."
         if not (item.output / "final.mp4").is_file():
             return "완성 영상이 없습니다."
         if not youtube.status(base)["connected"]:
             return "YouTube 채널이 연결되어 있지 않습니다. 대시보드 업로드 페이지에서 연결해 주세요."
+        if youtube.upload_state(item, check_revision=True).get("revision"):
+            return "수정본은 업로드 메뉴에서 새 영상으로 올려 주세요."
         try:
             jobs.start(f"upload-{project_id}", ["film", "go-public", str(item.root)])
         except HTTPException as exc:
@@ -1697,30 +1706,87 @@ def create_app(home: Path | None = None) -> FastAPI:
 
     from speedcut import notify
 
-    if notify.enabled():
-        stop_bot = Event()
-        Thread(target=notify.run_bot, name="telegram-bot", daemon=True, args=({
-            "publish": telegram_publish, "status": telegram_status, "discover": telegram_discover,
-            "daily": lambda: telegram_discover("☀️ 오늘의 소재 찾기를 시작합니다"),
-            "analytics": lambda: jobs.start("analytics", ["film", "analytics"])}, stop_bot)).start()
-        app.state.telegram_stop = stop_bot
+    def telegram_projects():
+        rows = []
+        for path in projects_dir.glob("*/project.json"):
+            try:
+                row = data.summary(film_project(path.parent.name))
+                rows.append((row["updated_at"], f"{row['title'][:70]} · {row['status']}\n{row['id']}"))
+            except (HTTPException, ProjectError, OSError, ValueError):
+                continue
+        return "최근 프로젝트\n" + ("\n\n".join(text for _, text in sorted(rows, reverse=True)[:10]) or "아직 없습니다.")
 
-    if renderq.enabled() and notify.enabled():
-        stop_watch = Event()
+    def telegram_command(command, arg):
+        from speedcut.film import options, pipeline, youtube
 
-        def watch_workers():
-            # 1분마다 PC 렌더 워커 연락을 확인합니다. 이미 알린 상태는 telegram.json에 남겨 재시작해도 같은 알림을 반복하지 않습니다.
-            while not stop_watch.wait(60):
-                try:
-                    state = notify._state().get("worker_alerts") or {}
-                    fresh = renderq.check_workers(state, notify.send)
-                    if fresh != state:
-                        notify._update_state(lambda data: data.__setitem__("worker_alerts", fresh))
-                except Exception:
-                    pass
+        try:
+            if command in ("short", "long"):
+                settings = options.load(base)
+                agent = settings["agent"]
+                seconds = settings["seconds"]
+                topic = arg
+                if command == "long":
+                    match = re.fullmatch(r"(\d+)분?\s+(.+)", arg, re.S)
+                    if not match or int(match[1]) < 4:
+                        return "롱폼은 분량과 주제를 입력하세요. 예) /long 10 우주 탐사의 역사 (4분부터)", None
+                    seconds, topic = int(match[1]) * 60, match[2].strip()
+                elif seconds != "auto" and seconds > 180:
+                    seconds = "auto"
+                if not 2 <= len(topic) <= 500:
+                    return "주제를 2~500자로 입력하세요.", None
+                pid = pipeline.project_id(topic) + "-" + uuid4().hex[:6]
+                link = topic if re.fullmatch(r"https://\S+", topic) else None
+                new_project(NewProject(id=pid, mode="film", title="" if link else topic[:100],
+                                       topic=None if link else topic, link=link,
+                                       aspect="16:9" if command == "long" else "9:16", seconds=seconds,
+                                       engine=settings["engine"], voice=settings["voice"], autopilot=settings["autopilot"],
+                                       agent=agent, reasoning_effort=settings["efforts"][agent]))
+                return f"제작을 시작했습니다. {agent} · {settings['efforts'][agent]}\n{pid}", None
+            item = film_project(arg)
+            summary = data.summary(item)
+            if command == "upload":
+                if summary["status"] != "DONE" or not (item.output / "final.mp4").is_file():
+                    return "완성된 영상만 올릴 수 있습니다.", None
+                if not youtube.status(base)["connected"]:
+                    return "업로드 메뉴에서 YouTube 계정을 먼저 연결하세요.", None
+                if youtube.upload_state(item, check_revision=True).get("revision"):
+                    return "이미 올린 영상의 수정본입니다. 업로드 메뉴에서 새 영상으로 올려 주세요.", None
+                return f"다음 영상을 YouTube에 공개할까요?\n{youtube.draft(item)['title']}\n{arg}", arg
+            if command == "next":
+                film_approve(arg)
+                return f"다음 단계를 시작합니다. {arg}", None
+            if command == "stop":
+                stop_project(arg)
+                return f"중단을 요청했습니다. {arg}", None
+            if command == "resume":
+                if summary["status"] in ("DONE", "RUNNING", "WAITING_HUMAN_REVIEW"):
+                    return "중단된 프로젝트만 재개할 수 있습니다. 확인 대기 중이면 /next 명령을 사용하세요.", None
+                resume(arg, RenderOptions())
+                return f"제작을 재개합니다. {arg}", None
+            return notify.HELP, None
+        except HTTPException as exc:
+            return str(exc.detail)[:300], None
+        except (ProjectError, ValueError):
+            return "프로젝트와 제작 설정을 확인하세요.", None
 
-        Thread(target=watch_workers, name="worker-watch", daemon=True).start()
-        app.state.worker_watch_stop = stop_watch
+    bot_actions = {
+        "publish": telegram_publish, "status": telegram_status, "discover": telegram_discover,
+        "projects": telegram_projects, "command": telegram_command,
+        "daily": lambda: telegram_discover("☀️ 오늘의 소재 찾기를 시작합니다"),
+        "analytics": lambda: jobs.start("analytics", ["film", "analytics"]),
+    }
+
+    def watch_workers(stop):
+        while not stop.wait(60):
+            try:
+                if not notify.enabled():
+                    continue
+                state = notify._state().get("worker_alerts") or {}
+                fresh = renderq.check_workers(state, notify.send)
+                if fresh != state:
+                    notify._update_state(lambda data: data.__setitem__("worker_alerts", fresh))
+            except Exception:
+                pass
 
     def mark_stopped(id: str) -> None:
         if id.startswith("script-edit:"):

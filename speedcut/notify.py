@@ -1,12 +1,4 @@
-"""텔레그램 알림과 승인.
-
-- 설정: 엔진 폴더나 데이터 폴더(~/SPEEDCUT)의 .env에 telegram_token(봇 토큰), telegram_channel(채팅방 id).
-  환경 변수 TELEGRAM_TOKEN / TELEGRAM_CHAT_ID도 됩니다. 토큰은 화면이나 기록에 남기지 않습니다.
-- 알림: 기획(소재 찾기) 결과, 영상 생성 시작·확인 대기·완성(영상 첨부)·실패.
-- 승인: 완성 알림에 "승인"으로 답하거나 [승인] 버튼을 누르면 YouTube에 공개로 올립니다(이미 올렸으면 공개로 바꿈).
-- 매일 오전 9시(SPEEDCUT_DAILY_AT으로 변경)에 Grok 소재 찾기를 시작합니다. 대시보드가 켜져 있어야 합니다.
-- 알림은 실패해도 영상 작업을 멈추지 않습니다.
-"""
+"""설정에서 인증한 개인 채팅으로만 알림을 보내고 제작 명령을 받습니다."""
 
 from __future__ import annotations
 
@@ -27,8 +19,8 @@ from speedcut.project import ENGINE, atomic_text, json_text, speedcut_home
 
 API = "https://api.telegram.org/bot{token}/{method}"
 VIDEO_LIMIT = 45 * 1024 * 1024      # 봇 API 업로드 한도(50MB)보다 조금 작게
-APPROVE = re.compile(r"^\s*(승인|공개|ㅇㅋ|오케이|ok|okay|yes|go|👍|✅)\b", re.I)
-HOLD = re.compile(r"^\s*(보류|거절|no|nope|❌)\b", re.I)
+APPROVE = re.compile(r"(승인|공개)[.!]?")
+HOLD = re.compile(r"(보류|거절)[.!]?")
 _lock = threading.Lock()
 
 
@@ -61,16 +53,51 @@ def _value(*names: str) -> str | None:
     return None
 
 
+def owner():
+    """The studio has one shared project store and one YouTube channel."""
+    from speedcut import db
+
+    if not db.enabled():
+        return ""
+    with db.connect() as conn:
+        row = conn.execute("SELECT name, disabled FROM users ORDER BY id LIMIT 1").fetchone()
+    return row[0] if row and not row[1] else None
+
+
+def configuration(home=None):
+    from speedcut import vault
+
+    if vault.enabled():
+        return vault.get_json("telegram_private")
+    try:
+        data = json.loads(((home or speedcut_home()) / ".telegram-private.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+
+
+def configure(home, data):
+    from speedcut import vault
+
+    if vault.enabled():
+        vault.put_json("telegram_private", data)
+    else:
+        atomic_text(home / ".telegram-private.json", json_text(data))
+
+
+def legacy_token():
+    # A pre-existing group is never trusted as a command sender or notification target.
+    return _value("TELEGRAM_TOKEN", "telegram_token", "TELEGRAM_BOT_TOKEN")
+
+
 def settings() -> tuple[str, str] | None:
-    """(봇 토큰, 채팅방 id). 테스트 중이거나 SPEEDCUT_NOTIFY=0이면 None."""
     if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("SPEEDCUT_NOTIFY") == "0":
         return None
-    token = _value("TELEGRAM_TOKEN", "telegram_token", "TELEGRAM_BOT_TOKEN")
-    chat = _value("TELEGRAM_CHAT_ID", "telegram_channel", "telegram_chat_id")
-    if not token or not chat:
-        return None
-    chat = re.sub(r"[^0-9A-Za-z_@-]", "", chat)   # 복사할 때 섞여 들어온 보이지 않는 글자 제거
-    return (token, chat) if chat else None
+    data = configuration()
+    chat = str(data.get("chat", ""))
+    if data.get("token") and re.fullmatch(r"[1-9][0-9]*", chat) and data.get("owner") is not None and data["owner"] == owner():
+        return data["token"], chat
+    return None
 
 
 def enabled() -> bool:
@@ -78,7 +105,8 @@ def enabled() -> bool:
 
 
 def _state_file() -> Path:
-    return speedcut_home() / "telegram.json"
+    session = configuration().get("session", "")
+    return speedcut_home() / (f"telegram-{session}.json" if re.fullmatch("[0-9a-f]{16}", session) else "telegram.json")
 
 
 def _state() -> dict:
@@ -104,7 +132,13 @@ def _call(method: str, fields: dict | None = None, *, files: dict | None = None,
     config = settings()
     if not config:
         return None
-    url = API.format(token=config[0], method=method)
+    if fields and "chat_id" in fields and str(fields["chat_id"]) != config[1]:
+        return None
+    return request_bot(config[0], method, fields, files=files, timeout=timeout)
+
+
+def request_bot(token, method, fields=None, *, files=None, timeout=10):
+    url = API.format(token=token, method=method)
     try:
         if files:
             boundary = uuid.uuid4().hex
@@ -128,8 +162,8 @@ def _call(method: str, fields: dict | None = None, *, files: dict | None = None,
 def _keyboard(project_id: str | None) -> str | None:
     if not project_id:
         return None
-    return json.dumps({"inline_keyboard": [[{"text": "✅ 승인 · YouTube 공개", "callback_data": f"pub:{project_id}"[:64]},
-                                            {"text": "⏸ 보류", "callback_data": f"hold:{project_id}"[:64]}]]})
+    return json.dumps({"inline_keyboard": [[{"text": "✅ 승인 · YouTube 공개", "callback_data": "pub"},
+                                            {"text": "⏸ 보류", "callback_data": "hold"}]]})
 
 
 def send(text: str, *, project_id: str | None = None, approve: bool = False, reply_to: int | None = None) -> int | None:
@@ -144,7 +178,7 @@ def send(text: str, *, project_id: str | None = None, approve: bool = False, rep
         fields["reply_markup"] = keyboard
     result = _call("sendMessage", fields)
     message_id = (result or {}).get("message_id")
-    if message_id and project_id:
+    if message_id and project_id and approve:
         _remember(message_id, project_id)
     return message_id
 
@@ -178,7 +212,7 @@ def send_video(video: Path, caption: str, *, project_id: str | None = None, appr
     message_id = (result or {}).get("message_id")
     if not message_id:
         return send(caption + "\n\n(영상 첨부에 실패했습니다.)", project_id=project_id, approve=approve)
-    if project_id:
+    if project_id and approve:
         _remember(message_id, project_id)
     return message_id
 
@@ -186,14 +220,26 @@ def send_video(video: Path, caption: str, *, project_id: str | None = None, appr
 def _remember(message_id: int, project_id: str) -> None:
     def change(data):
         messages = data.setdefault("messages", {})
-        messages[str(message_id)] = project_id
+        messages[str(message_id)] = {"project": project_id, "version": _version(project_id), "at": time.time()}
         for old in list(messages)[:-300]:   # 최근 300개만 기억
             messages.pop(old, None)
     _update_state(change)
 
 
+def _version(project_id):
+    try:
+        stat = (speedcut_home() / "projects" / project_id / "output" / "final.mp4").stat()
+        return [stat.st_mtime_ns, stat.st_size]
+    except OSError:
+        return None
+
+
 def project_for(message_id: int) -> str | None:
-    return _state().get("messages", {}).get(str(message_id))
+    row = _state().get("messages", {}).get(str(message_id))
+    if (isinstance(row, dict) and row.get("version") and time.time() - row["at"] < 86400
+            and row["version"] == _version(row["project"])):
+        return row["project"]
+    return None
 
 
 # ---- 영상 생성 알림 ----------------------------------------------------------------
@@ -211,7 +257,7 @@ def film_started(project_id: str, title: str, *, revise: str | None = None) -> N
 
 
 def film_waiting(project_id: str, title: str, step: str) -> None:
-    _safe(lambda: send(f"⏸ {title}\n{step} 확인을 기다립니다. 대시보드에서 확인해 주세요.\n({project_id})"))
+    _safe(lambda: send(f"⏸ {title}\n{step} 확인을 기다립니다. 대시보드에서 검토한 뒤 /next {project_id}"))
 
 
 def film_finished(project_id: str, title: str, video: Path, *, minutes: int | None = None, revise: bool = False) -> None:
@@ -264,67 +310,111 @@ def mark_analytics(now: datetime | None = None) -> None:
     _update_state(lambda data: data.__setitem__("last_analytics", day))
 
 
+HELP = """SpeedCut · 내 계정 전용
+/short 우주에서 별이 보이는 이유
+/long 10 달 탐사의 역사
+/status 진행 상황
+/projects 최근 프로젝트와 ID
+/find 소재 찾기
+/next ID 확인한 단계 진행
+/stop ID 제작 중단
+/resume ID 다시 시작
+/upload ID 공개할 영상 확인
+
+공개는 완성 알림 또는 확인 메시지의 버튼을 누르거나 해당 메시지에 ‘승인’이라고 답하세요."""
+
+
 def handle(update: dict, actions: dict) -> None:
-    """텔레그램 업데이트 하나를 처리합니다. 설정한 채팅방에서 온 것만 받습니다.
-    actions: publish(project_id) -> str, status() -> str, discover() -> str"""
     config = settings()
     if not config:
         return
-    chat = config[1]
-    if "callback_query" in update:
-        query = update["callback_query"]
-        message = query.get("message") or {}
-        if str((message.get("chat") or {}).get("id")) != chat:
-            return
-        kind, _, project_id = str(query.get("data") or "").partition(":")
-        if kind == "pub" and project_id:
-            _call("answerCallbackQuery", {"callback_query_id": query["id"], "text": "YouTube 공개 처리를 시작합니다"})
-            send(actions["publish"](project_id), reply_to=message.get("message_id"))
-        elif kind == "hold":
-            _call("answerCallbackQuery", {"callback_query_id": query["id"], "text": "보류했습니다"})
+    query = update.get("callback_query") or {}
+    message = query.get("message") if query else update.get("message")
+    if not message:
         return
-    message = update.get("message") or update.get("channel_post") or {}
-    if str((message.get("chat") or {}).get("id")) != chat:
+    sender = (query or message).get("from") or {}
+    chat = message.get("chat") or {}
+    if (chat.get("type") != "private" or sender.get("is_bot") or str(chat.get("id")) != config[1]
+            or str(sender.get("id")) != config[1]):
         return
+    mid = message.get("message_id")
     text = str(message.get("text") or "").strip()
     replied = (message.get("reply_to_message") or {}).get("message_id")
-    if replied and (project_id := project_for(replied)):
-        if APPROVE.match(text):
-            send(actions["publish"](project_id), reply_to=message.get("message_id"))
-        elif HOLD.match(text):
-            send("⏸ 보류했습니다. 공개하려면 다시 '승인'이라고 답해 주세요.", reply_to=message.get("message_id"))
+    if query or (replied and (APPROVE.fullmatch(text) or HOLD.fullmatch(text))):
+        kind = query.get("data") if query else "pub" if APPROVE.fullmatch(text) else "hold"
+        target = mid if query else replied
+        project_id = project_for(target)
+        if query:
+            _call("answerCallbackQuery", {"callback_query_id": query["id"]})
+        if not project_id or kind not in ("pub", "hold"):
+            send("만료된 요청입니다. /upload 프로젝트ID로 다시 확인하세요.")
+            return
+        _update_state(lambda data: data.get("messages", {}).pop(str(target), None))
+        if kind == "hold":
+            send("보류했습니다. 공개하려면 /upload 프로젝트ID로 다시 확인하세요.")
+        else:
+            send(actions["publish"](project_id), reply_to=mid)
         return
-    command = text.split("@")[0].lower()
-    if command in ("/status", "/상태"):
-        send(actions["status"](), reply_to=message.get("message_id"))
-    elif command in ("/find", "/찾기"):
-        send(actions["discover"](), reply_to=message.get("message_id"))
-    elif command in ("/help", "/start"):
-        send("SpeedCut 봇\n- 완성 알림에 '승인'으로 답하면 YouTube 공개\n- /status 진행 상황\n- /find 지금 소재 찾기\n"
-             f"- 매일 {os.environ.get('SPEEDCUT_DAILY_AT') or '09:00'}에 자동으로 소재를 찾습니다", reply_to=message.get("message_id"))
+    parts = text.split(maxsplit=1)
+    if not parts:
+        return
+    command = parts[0].split("@")[0].lower().lstrip("/")
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    command = {"상태": "status", "찾기": "find", "목록": "projects", "쇼츠": "short", "제작": "short",
+               "롱폼": "long", "다음": "next", "중단": "stop", "재개": "resume", "업로드": "upload"}.get(command, command)
+    if command in ("start", "help", "도움말"):
+        send(HELP, reply_to=mid)
+    elif command in ("status", "find", "projects"):
+        send(actions["discover" if command == "find" else command](), reply_to=mid)
+    elif command in ("short", "long", "next", "stop", "resume", "upload"):
+        if not arg:
+            send(HELP, reply_to=mid)
+            return
+        result, approval = actions["command"](command, arg)
+        send(result, project_id=approval, approve=bool(approval), reply_to=mid)
+    else:
+        send("명령을 확인해 주세요. /help", reply_to=mid)
 
 
 def run_bot(actions: dict, stop: threading.Event) -> None:
-    """대시보드 안에서 도는 봇 루프: 텔레그램 업데이트를 받고, 매일 정해진 시각에 소재 찾기를 시작합니다."""
-    offset = _state().get("offset")
+    """Keep exactly one long poller alive across connection changes."""
+    from speedcut.ai_pc import ACTOR
+
     while not stop.is_set():
         try:
-            if daily_due():
-                mark_daily()
-                _safe(lambda: send(actions["daily"]()))
-            if "analytics" in actions and analytics_due():
-                mark_analytics()
-                _safe(actions["analytics"])
-            fields = {"timeout": "25", "allowed_updates": json.dumps(["message", "channel_post", "callback_query"])}
-            if offset:
-                fields["offset"] = str(offset)
-            updates = _call("getUpdates", fields, timeout=40) or []
-            for update in updates:
-                offset = update["update_id"] + 1
-                _safe(lambda: handle(update, actions))
-            if updates:
-                _update_state(lambda data: data.__setitem__("offset", offset))
-            else:
-                stop.wait(1)
+            config = settings()
+            if not config:
+                stop.wait(3)
+                continue
+            binding = configuration()
+            actor = ACTOR.set(binding["owner"])
+            try:
+                if binding.get("daily") and daily_due():
+                    mark_daily()
+                    _safe(lambda: send(actions["daily"]()))
+                if binding.get("daily") and "analytics" in actions and analytics_due():
+                    mark_analytics()
+                    _safe(actions["analytics"])
+                offset = _state().get("offset", binding["offset"])
+                fields = {"offset": str(offset), "timeout": "10",
+                          "allowed_updates": json.dumps(["message", "callback_query"])}
+                updates = request_bot(config[0], "getUpdates", fields, timeout=18)
+                if updates is None:
+                    stop.wait(6)
+                    continue
+                for update in updates:
+                    if stop.is_set() or configuration().get("session") != binding["session"] or settings() != config:
+                        break
+                    if update["update_id"] < offset:
+                        continue
+                    # Claim before side effects so restarting can't replay a creation or upload.
+                    offset = update["update_id"] + 1
+                    _update_state(lambda data: data.__setitem__("offset", offset))
+                    try:
+                        handle(update, actions)
+                    except Exception:
+                        send("처리하지 못했습니다. 대시보드의 작업 기록을 확인하세요.")
+            finally:
+                ACTOR.reset(actor)
         except Exception:
             stop.wait(10)

@@ -2254,3 +2254,18 @@ textarea { resize: vertical; line-height: 1.5; }
 .topic-results summary { cursor: pointer; }
 .topic-results section { margin-top: 10px; }
 .topic-results a { display: block; margin-top: 5px; line-height: 1.4; }
+
+.telegram-settings { font-size: 14px; line-height: 1.5; }
+.telegram-settings :is(h3, p, dl, dd) { margin: 0; }
+.telegram-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.telegram-head > :first-child { margin-right: auto; }
+.telegram-settings a:not(.button) { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.telegram-box { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.telegram-box dl > div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.telegram-box code { font-size: 13px; }
+.telegram-settings .telegram-daily { display: flex; align-items: center; }
+.telegram-daily input { width: 16px; height: 16px; flex: none; }
+.tabs:has(.telegram-tab) { overflow-x: auto; }
+.tabs:has(.telegram-tab) button { white-space: nowrap; }
+.telegram-box summary { cursor: pointer; font-weight: 600; }
+.telegram-box details[open] > * + * { margin-top: 10px; }
