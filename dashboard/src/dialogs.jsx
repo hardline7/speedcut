@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { FOOTAGE_AUDIO, FootageAudioSelect, FootageSources } from "./footage";
 import { api, clock, FILM_REVIEW, FILM_SOURCE, link } from "./model";
 import { Icon, Modal } from "./widgets";
-import { PersonalAI } from "./ai-connections";
+import { PersonalAI, programs } from "./ai-connections";
 import { McpSettings } from "./mcp-settings";
 import { TtsApiSettings } from "./tts-api-settings";
 import { FilmScriptEdit } from "./film-script-edit";
@@ -202,45 +202,124 @@ function VoiceSamples() {
   </div>;
 }
 
+function AgentRow({ initial, local, writer, save }) {
+  const [row, setRow] = useState(initial);
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  const { name, installed, logged_in: loggedIn } = row;
+  const codex = name === "codex";
+  const checking = installed && loggedIn === undefined;
+  const guide = programs[name];
+  const status = () => api(`/api/agents/${name}/status`);
+
+  useEffect(() => {
+    if (busy || (!checking && !waiting)) return;
+    let active = true, timer;
+    const until = Date.now() + 180000;
+    async function refresh() {
+      try {
+        const current = await status();
+        if (!active) return;
+        setRow(current);
+        if (!waiting) return;
+        if (current.logged_in) {
+          setWaiting(false);
+          setNote("로그인이 확인됐습니다. 연결 테스트로 실제 응답을 확인하세요.");
+        } else if (Date.now() >= until) {
+          setWaiting(false);
+          setNote("로그인을 마쳤다면 상태 새로고침을 누르세요.");
+        } else timer = setTimeout(refresh, 3000);
+      } catch (err) {
+        if (active) {
+          setRow(old => ({ ...old, logged_in: null }));
+          setWaiting(false);
+          setNote(err.message);
+        }
+      }
+    }
+    refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [checking, waiting, busy, name]);
+
+  async function run(kind) {
+    setBusy(kind); setNote(""); setWaiting(false);
+    try {
+      if (kind === "test") {
+        const result = await api(`/api/agents/${name}/test`, {});
+        setNote(result.ok ? "연결 테스트 통과" : "응답 형식을 확인하지 못했습니다. 다시 시도하세요.");
+        return;
+      }
+      if (kind === "install") {
+        const current = await api("/api/agents/codex/install", {});
+        setRow(current);
+        if (current.logged_in) {
+          setNote("설치와 로그인이 확인됐습니다.");
+          return;
+        }
+      }
+      const device = kind === "device";
+      await api(`/api/agents/${name}/login${device ? "?device=true" : ""}`, {});
+      setNote(device ? "터미널에 표시된 주소를 열고 기기 코드를 입력하세요. 코드는 다른 사람에게 알려 주지 마세요."
+        : "새로 열린 창에서 로그인을 마치세요. 완료되면 자동으로 확인합니다.");
+      setWaiting(true);
+    } catch (err) {
+      setNote(err.message);
+      if (installed) status().then(setRow).catch(() => {});
+    } finally { setBusy(""); }
+  }
+
+  return <div className="agent-row">
+    <label className="agent-pick"><input type="radio" name="writer" checked={writer === name} disabled={!installed}
+      onChange={() => save({ writer: name })} /><b>{row.label}</b></label>
+    <span className={`agent-state ${loggedIn ? "ok" : ""}`}>
+      {busy === "install" ? "설치 중…" : !installed ? "미설치" : checking ? "상태 확인 중…" : loggedIn ? "로그인됨"
+        : waiting ? "로그인 대기 중" : loggedIn === false ? "로그인 필요" : "로그인 확인 필요"}
+      {row.version && <small className="muted"> · {row.version}</small>}</span>
+    <span className="agent-actions">
+      {!installed ? local && codex && <button type="button" className="button primary tiny" disabled={!!busy}
+        onClick={() => run("install")}>설치 후 로그인</button>
+        : <>
+          <button type="button" className={`button ${!loggedIn && codex && local ? "primary" : "soft"} tiny`}
+            disabled={!!busy || checking || waiting} onClick={() => run("login")}>
+            {loggedIn ? "다시 로그인" : codex && local ? "ChatGPT로 로그인" : "로그인"}</button>
+          <button type="button" className="button soft tiny" disabled={!!busy || checking || waiting || (codex && !loggedIn)}
+            onClick={() => run("test")}>{busy === "test" ? "테스트 중…" : "연결 테스트"}</button>
+        </>}
+      {!installed && <a className="button soft tiny" href={guide[2]} target="_blank" rel="noreferrer">설치 안내</a>}
+    </span>
+    {local && codex && !loggedIn && !checking && <div className="agent-note">
+      {!installed ? <>이 PC에 공식 Codex CLI를 설치합니다. <a href="https://nodejs.org/en/download" target="_blank" rel="noreferrer">Node.js LTS</a>와 npm이 필요합니다.</>
+        : <>브라우저가 열리지 않나요? <button type="button" disabled={!!busy} className="button soft tiny" onClick={() => run("device")}>기기 코드 로그인</button>
+          {waiting && <button type="button" className="button soft tiny" onClick={() => { setWaiting(false); setNote(""); }}>상태 확인 중지</button>}</>}
+    </div>}
+    {note && <small className="agent-note" role="status">{note}</small>}
+  </div>;
+}
+
 function AgentConnections() {
   const [info, setInfo] = useState(null);
-  const [busy, setBusy] = useState("");
-  const [notes, setNotes] = useState({});
   const [error, setError] = useState("");
-  const load = (fresh = false) => api(`/api/agents${fresh ? "?fresh=true" : ""}`).then(setInfo).catch((err) => setError(err.message));
-  useEffect(() => { load(); }, []);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api(`/api/agents?detect=true&fresh=${revision > 0}`).then(result => { if (active) setInfo(result); })
+      .catch(err => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [revision]);
   const save = async (next) => {
     try { setError(""); setInfo({ ...info, ...(await api("/api/agents/settings", { writer: info.writer, auto: info.auto, ...next })) }); }
     catch (err) { setError(err.message); }
   };
-  const run = async (name, kind) => {
-    setBusy(`${name}:${kind}`); setError("");
-    try {
-      const result = await api(`/api/agents/${name}/${kind}`, {});
-      setNotes({ ...notes, [name]: kind === "login" ? "새 창에서 로그인을 마친 뒤 상태 새로고침을 눌러 주세요."
-        : result.ok ? "연결 테스트 통과" : `응답을 확인해 주세요: ${result.reply}` });
-    } catch (err) { setNotes({ ...notes, [name]: err.message }); }
-    finally { setBusy(""); }
-  };
-  if (!info) return <div className="agents"><b>서버 AI 연결</b>{error ? <div className="error-inline">{error}</div> : <small className="muted">확인 중…</small>}</div>;
   return <div className="agents">
-    <div className="agents-head"><b>서버 AI 연결</b><small className="muted">서버의 공식 CLI에 로그인한 계정을 씁니다. SpeedCut은 로그인 정보를 저장하지 않습니다.</small>
-      <button className="button soft tiny" onClick={() => { setInfo(null); load(true); }}>상태 새로고침</button></div>
-    {info.agents.map((row) => <div className="agent-row" key={row.name}>
-      <label className="agent-pick"><input type="radio" name="writer" checked={info.writer === row.name} disabled={!row.installed}
-        onChange={() => save({ writer: row.name })} /><b>{row.label}</b></label>
-      <span className={`agent-state ${row.installed && row.logged_in ? "ok" : ""}`}>
-        {!row.installed ? "CLI 미설치" : row.logged_in === true ? "로그인됨" : row.logged_in === false ? "로그인 필요" : "상태 확인 불가"}
-        {row.version && <small className="muted"> · {row.version}</small>}</span>
-      <span className="agent-actions">
-        <button className="button soft tiny" disabled={!row.installed || !!busy} onClick={() => run(row.name, "login")}>로그인</button>
-        <button className="button soft tiny" disabled={!row.installed || !!busy} onClick={() => run(row.name, "test")}>
-          {busy === `${row.name}:test` ? "테스트 중…" : "연결 테스트"}</button>
-      </span>
-      {notes[row.name] && <small className="agent-note">{notes[row.name]}</small>}
-    </div>)}
-    <label className="system-checkbox"><input type="checkbox" checked={info.auto} onChange={(e) => save({ auto: e.target.checked })} />
-      Claude 작성 대기(11단계)에 멈추면 선택한 AI로 번역·제목·설명·썸네일 문구를 자동 작성</label>
+    <div className="agents-head"><b>{!info ? "AI 연결 확인 중…" : info.local ? "내 PC의 AI 연결" : "서버 AI 연결"}</b>
+      <button type="button" className="button soft tiny" onClick={() => { setError(""); setInfo(null); setRevision(v => v + 1); }}>상태 새로고침</button>
+    </div>
+    {info?.local && <p className="agent-note">사용할 AI만 연결하세요. 로그인은 공식 앱에서 진행합니다. 연결 테스트는 AI 사용량을 소모합니다.</p>}
+    {info?.agents.map(row => <AgentRow key={row.name} initial={row} local={info.local} writer={info.writer} save={save} />)}
+    {info && <label className="system-checkbox"><input type="checkbox" checked={info.auto} onChange={(e) => save({ auto: e.target.checked })} />
+      Claude 작성 대기(11단계)에 멈추면 선택한 AI로 번역·제목·설명·썸네일 문구를 자동 작성</label>}
+    {info?.local && <small className="muted">영상을 만들 때는 새로 만들기의 작업 모델에서 로그인한 AI를 선택하세요.</small>}
     {error && <div className="error-inline">{error}</div>}
   </div>;
 }
@@ -351,7 +430,7 @@ export function Presets({ project, recommendations, onClose, notify, selftest, o
         </>}
         <button className="button primary" disabled={!project || !style?.available || project.status === "RUNNING"} onClick={() => apply(active)}>적용</button>
       </div>
-    </div> : tab === "ai" ? <PersonalAI /> : tab === "tts" ? <TtsApiSettings /> : tab === "mcp" ? <McpSettings /> : <SystemActions project={project} selftest={selftest} onJob={onSystemJob} disabled={systemBusy} /> }
+    </div> : tab === "ai" ? <PersonalAI local={<AgentConnections />} /> : tab === "tts" ? <TtsApiSettings /> : tab === "mcp" ? <McpSettings /> : <SystemActions project={project} selftest={selftest} onJob={onSystemJob} disabled={systemBusy} /> }
     {error && <div className="error-inline">{error}</div>}
   </Modal>;
 }

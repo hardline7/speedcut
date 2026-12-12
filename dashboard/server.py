@@ -1553,7 +1553,11 @@ def create_app(home: Path | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/agents")
-    def agent_list(fresh: bool = False):
+    def agent_list(fresh: bool = False, detect: bool = False):
+        if detect and not login_required:
+            rows = [{"name": key, "label": entry["label"], "installed": bool(agents.executable(key))}
+                    for key, entry in agents.AGENTS.items()]
+            return {**agents.settings(base), "agents": rows, "local": True}
         # CLI 상태 확인은 몇 초 걸리므로 1분 동안 재사용합니다. 설정 화면의 새로고침은 fresh=true로 다시 확인합니다.
         now = time.monotonic()
         if fresh or agent_cache["rows"] is None or now - agent_cache["at"] > 60:
@@ -1573,16 +1577,38 @@ def create_app(home: Path | None = None) -> FastAPI:
                 agent_usage_cache.update(rows=agent_usage.snapshot(base), at=time.monotonic())
             return {"agents": agent_usage_cache["rows"]}
 
+    @app.get("/api/agents/{name}/status")
+    def agent_status(name: Literal["claude", "codex", "gemini", "grok"]):
+        return agents.status(name)
+
+    @app.post("/api/agents/codex/install")
+    def install_codex(request: Request):
+        # A hosted dashboard must never install packages on the server on behalf of a browser.
+        if (login_required or request.url.hostname not in {"127.0.0.1", "localhost"}
+                or not request.client or request.client.host not in {"127.0.0.1", "::1"}
+                or not request.headers.get("origin") or not _same_origin(request)):
+            raise HTTPException(403, "내 PC에서 실행한 스피드컷의 AI 연결 메뉴를 이용하세요.")
+        agents.install_codex()
+        agent_cache.update(at=0, rows=None)
+        return agents.status("codex")
+
     @app.post("/api/agents/{name}/login")
-    def agent_login(name: Literal["claude", "codex", "gemini", "grok"]):
-        agents.open_login(name)
+    def agent_login(name: Literal["claude", "codex", "gemini", "grok"], device: bool = False):
+        agents.open_login(name, device=device)
+        agent_cache.update(at=0, rows=None)
         return {"ok": True}
 
     @app.post("/api/agents/{name}/test")
     def agent_test(name: Literal["claude", "codex", "gemini", "grok"]):
         actor = ai_pc.ACTOR.set("")
         try:
+            if name == "codex" and not agents.status(name)["logged_in"]:
+                raise HTTPException(422, "먼저 Codex에 로그인한 뒤 상태를 새로고침하세요.")
             return agents.test(name)
+        except ProjectError as exc:
+            if name != "codex":
+                raise
+            raise HTTPException(422, "Codex가 응답하지 않았습니다. 인터넷 연결과 사용 한도를 확인하고 다시 시도하세요.") from exc
         finally:
             ai_pc.ACTOR.reset(actor)
 

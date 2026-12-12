@@ -69,6 +69,11 @@ uv run --no-project --python 3.12 python scripts/setup.py --full --launch
 
 ### AI 연결과 기획
 
+내 PC에서 실행한 스피드컷은 **스튜디오 설정 → AI 연결**에서 Codex를 설치할 수 있습니다. **설치 후 로그인**은 기존 Codex가 없을 때만 npm으로 [공식 패키지](https://github.com/openai/codex)를 사용자 폴더 `~/.speedcut/tools/codex`에 설치합니다. 이미 설치돼 있으면 **ChatGPT로 로그인**을 누르세요. 브라우저가 열리지 않으면 **기기 코드 로그인**을 선택하세요. 상태를 자동 확인한 뒤 **연결 테스트**를 누르세요.
+
+터미널에서 직접 확인할 때는 `codex login status`를 실행하세요. 스피드컷 전용 폴더에 설치했다면 Windows PowerShell에서는 `& "$HOME/.speedcut/tools/codex/codex.cmd" login status`, macOS와 Linux에서는 `~/.speedcut/tools/codex/bin/codex login status`를 실행하세요. 공유 서버에 접속한 경우에는 기존 PC 연결 앱을 사용합니다.
+
+
 모델과 추론 강도를 별도로 지정하지 않으면 각 AI 앱의 기본 설정을 사용합니다. AI 구독 계정은 사용자 PC에서 직접 로그인합니다. AI 앱 설치와 로그인은 별개입니다. 스피드컷에서 **기획 → 설정**으로 이동해 사용 가능한 검색 모델을 고르세요. 서버에서 개인 계정을 쓰려면 로그인 DB와 **스튜디오 설정 → AI 연결**의 PC 연결 절차가 필요합니다.
 
 | 서비스 | 준비와 확인 |

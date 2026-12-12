@@ -15,7 +15,7 @@ export function usePersonalAI() {
   return (name) => worker?.enabled.includes(name) ? " · 내 PC" : "";
 }
 
-const programs = {
+export const programs = {
   codex: ["소재 검색 · 대본 작성·수정", "Codex CLI", "https://developers.openai.com/codex/cli/"],
   claude: ["소재 검색 · 대본 작성·수정", "Claude Code", "https://code.claude.com/docs/en/setup"],
   gemini: ["소재 검색 · 참고 영상 분석", "Antigravity CLI (agy)", "https://antigravity.google/docs/install/"],
@@ -26,7 +26,7 @@ function notify(worker) {
   window.dispatchEvent(new CustomEvent("speedcut:personal-ai", { detail: worker }));
 }
 
-export function PersonalAI() {
+export function PersonalAI({ local }) {
   const [info, setInfo] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -100,7 +100,7 @@ export function PersonalAI() {
   };
 
   if (!info) return <p role="status">{error || "내 PC 연결 확인 중…"}</p>;
-  if (!info.available) return <p className="muted">개인 PC 연결은 로그인한 대시보드에서 사용할 수 있습니다.</p>;
+  if (!info.available) return local;
   return <section className="personal-ai">
     <div className="agents-head">
       <h2>내 PC의 AI 계정</h2>

@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Lock
 
 from speedcut import ai_pc
 from speedcut.project import ProjectError, atomic_text, json_text, speedcut_home
@@ -70,8 +71,49 @@ def save_settings(writer: str, auto: bool, home: Path | None = None) -> dict:
     return row
 
 
+def _codex_prefix() -> Path:
+    return Path.home() / ".speedcut" / "tools" / "codex"
+
+
+def _codex_candidates():
+    # Already-running dashboards may not have inherited a newly installed CLI's PATH.
+    home = Path.home()
+    if os.name == "nt" and os.getenv("APPDATA"):
+        yield Path(os.environ["APPDATA"]) / "npm" / "codex.cmd"
+    for folder in (home / ".local" / "bin", home / ".codex" / "packages" / "standalone" / "current" / "bin"):
+        yield folder / ("codex.exe" if os.name == "nt" else "codex")
+    yield _codex_prefix() / ("codex.cmd" if os.name == "nt" else "bin/codex")
+
+
+_install_lock = Lock()
+
+
+def install_codex() -> None:
+    """Install only the official Codex package into the current user's tools directory."""
+    if not _install_lock.acquire(blocking=False):
+        raise ProjectError("이미 Codex를 설치하고 있습니다. 잠시 후 상태를 새로고침하세요.")
+    try:
+        if executable("codex"):
+            return
+        npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+        if not npm:
+            raise ProjectError("Node.js와 npm을 찾지 못했습니다. Node.js LTS를 설치하고 스피드컷을 다시 열어 주세요.")
+        prefix = _codex_prefix()
+        prefix.mkdir(parents=True, exist_ok=True)
+        result = _run([npm, "install", "--global", "--prefix", str(prefix), "--no-audit", "--no-fund", "--include=optional",
+                       "--registry=https://registry.npmjs.org/", "@openai/codex"], cwd=str(prefix), timeout=300)
+        if result.returncode or not executable("codex"):
+            raise ProjectError("Codex 설치를 마치지 못했습니다. 인터넷 연결과 저장 공간을 확인하거나 공식 설치 안내를 이용하세요.")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ProjectError("Codex 설치를 완료하지 못했습니다. 공식 설치 안내를 확인하세요.") from exc
+    finally:
+        _install_lock.release()
+
+
 def executable(name: str) -> str | None:
     found = shutil.which(AGENTS[name]["bin"])
+    if not found and name == "codex":
+        return next((str(path) for path in _codex_candidates() if path.is_file() and os.access(path, os.X_OK)), None)
     if found or name != "gemini":
         return found
     # PATH에 등록되기 전에 띄운 대시보드에서도 찾도록 agy의 기본 설치 위치를 봅니다.
@@ -98,7 +140,8 @@ def _environment() -> dict:
 
 def _run(args: list[str], *, stdin: str | None = None, timeout: int = 30, cwd: str | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(args, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=timeout, cwd=cwd, env=_environment())
+                          timeout=timeout, cwd=cwd, env=_environment(),
+                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
 
 
 def _logged_in(name: str, exe: str) -> bool | None:
@@ -108,7 +151,10 @@ def _logged_in(name: str, exe: str) -> bool | None:
             return bool(json.loads(result.stdout).get("loggedIn"))
         if name == "codex":
             result = _run([exe, "login", "status"], timeout=30)
-            return result.returncode == 0 and "logged in" in (result.stdout + result.stderr).lower()
+            output = (result.stdout + result.stderr).lower()
+            if "not logged in" in output:
+                return False
+            return True if result.returncode == 0 and "logged in" in output else None
         if name == "gemini":
             result = _run([exe, "usage"], timeout=60)
             return result.returncode == 0 and "limit" in result.stdout.lower()
@@ -138,23 +184,31 @@ def statuses() -> list[dict]:
     return [status(name) for name in AGENTS]
 
 
-def open_login(name: str) -> None:
+def open_login(name: str, *, device: bool = False) -> None:
     """공식 CLI의 로그인을 새 터미널 창에서 엽니다. 로그인 과정은 그 CLI와 브라우저가 처리합니다."""
     exe = executable(name)
     if not exe:
         raise ProjectError(f"{AGENTS[name]['label']} CLI가 설치되어 있지 않습니다.")
     args = [exe, *AGENTS[name]["login"]]
-    if os.name == "nt":
-        subprocess.Popen(["cmd", "/c", "start", f"{AGENTS[name]['label']} 로그인", "cmd", "/k", *args])
-    elif sys.platform == "darwin":
-        line = " ".join(shlex_quote(part) for part in args)
-        subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script "{line}"',
-                          "-e", 'tell application "Terminal" to activate'])
-    else:
-        terminal = shutil.which("x-terminal-emulator") or shutil.which("gnome-terminal")
-        if not terminal:
-            raise ProjectError("터미널에서 직접 로그인해 주세요: " + " ".join(args))
-        subprocess.Popen([terminal, "--", *args] if terminal.endswith("gnome-terminal") else [terminal, "-e", *args])
+    if device:
+        if name != "codex":
+            raise ProjectError("기기 코드 로그인은 Codex에서만 사용할 수 있습니다.")
+        args.append("--device-auth")
+    try:
+        if os.name == "nt":
+            # Launch the CLI directly. cmd /c start can mistake a quoted executable path for a title.
+            subprocess.Popen(args, creationflags=subprocess.CREATE_NEW_CONSOLE, env=_environment())
+        elif sys.platform == "darwin":
+            line = " ".join(shlex_quote(part) for part in args)
+            subprocess.Popen(["osascript", "-e", 'tell application "Terminal" to do script ' + json.dumps(line, ensure_ascii=False),
+                              "-e", 'tell application "Terminal" to activate'])
+        else:
+            terminal = shutil.which("x-terminal-emulator") or shutil.which("gnome-terminal")
+            if not terminal:
+                raise ProjectError("터미널을 열 수 없습니다. 직접 실행하세요. " + " ".join([AGENTS[name]["bin"], *args[1:]]))
+            subprocess.Popen([terminal, "--" if terminal.endswith("gnome-terminal") else "-e", *args], env=_environment())
+    except OSError as exc:
+        raise ProjectError("로그인 창을 열 수 없습니다. 공식 설치 안내를 확인하세요.") from exc
 
 
 def shlex_quote(text: str) -> str:
