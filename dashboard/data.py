@@ -165,7 +165,12 @@ def load_state(project: Project) -> ProjectState:
 
 def _studio_mode(project: Project, state: ProjectState) -> str:
     if state.mode == "film":
-        return "shorts" if (state.model_extra.get("film_brief") or {}).get("presentation") == "footage" else "film"
+        from speedcut.film.script import is_longform
+
+        brief = state.model_extra.get("film_brief") or {}
+        if is_longform(brief):
+            return "longform"
+        return "shorts" if brief.get("presentation") == "footage" else "film"
     if state.mode != "gen":
         return "shorts" if state.mode == "shorts" else "edit"
     profile = getattr(state, "render_profile", None)
@@ -410,7 +415,7 @@ def step_detail(project: Project, step: str, link_base: str) -> dict | None:
               "checks": [{key: check.get(key) for key in ("number", "name", "verdict", "message")} for check in row.checks],
               "files": files}
     if step == "film_script":
-        from speedcut.film.pipeline import SCRIPT_FILE, script_editable, script_needs_staging, script_pending_path
+        from speedcut.film.pipeline import MAX_EDIT_LINES, SCRIPT_FILE, script_editable, script_needs_staging, script_pending_path
 
         script = json_file(project.root, project.work / "film_script.json", {})
         detail["script"] = script if isinstance(script, dict) else None
@@ -422,7 +427,7 @@ def step_detail(project: Project, step: str, link_base: str) -> dict | None:
         research = json_file(project.root, project.work / "film_research.json", {}) or {}
         if detail["script"] and revision and script_editable(state):
             brief = state.model_extra.get("film_brief", {})
-            detail["script_edit"] = {"revision": revision,
+            detail["script_edit"] = {"revision": revision, "max_lines": len(script.get("lines", [])) + MAX_EDIT_LINES,
                                      "can_approve": not pending and state.status == "WAITING_HUMAN_REVIEW" and state.current_step == step,
                                      "staged": bool(pending) or script_needs_staging(state),
                                      "applying": bool(pending.get("applying")),

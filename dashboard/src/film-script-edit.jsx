@@ -4,8 +4,6 @@ import { api, link } from "./model";
 import { RequestBox } from "./request-box";
 import { StepFrame } from "./step-frame";
 
-const MAX_SCRIPT_LINES = 25;
-
 function draftFrom(script) {
   return {
     title: script.title || "",
@@ -145,7 +143,7 @@ export function FilmScriptEdit({ projectId, detail, sources, page, onClose, onAp
         {edit.narration && <fieldset disabled={locked} className="script-lines">
           <div className="script-lines-toolbar">
             <b>대본 {draft.lines.length}줄</b>
-            <button className="button soft" type="button" disabled={draft.lines.length >= MAX_SCRIPT_LINES}
+            <button className="button soft" type="button" disabled={draft.lines.length >= (edit.max_lines ?? 25)}
               onClick={() => addLine(draft.lines.length)}>맨 끝에 줄 추가</button>
           </div>
           <div className="script-editor-column-heads" aria-hidden="true"><span /><span>내레이션</span><span>자막</span><span>장면</span><span /></div>
@@ -174,7 +172,7 @@ export function FilmScriptEdit({ projectId, detail, sources, page, onClose, onAp
             </div>
             <div className="script-row-actions">
               <button type="button" className="button soft" aria-label={`${index + 1}번 아래에 줄 추가`}
-                disabled={draft.lines.length >= MAX_SCRIPT_LINES} onClick={() => addLine(index + 1)}>추가</button>
+                disabled={draft.lines.length >= (edit.max_lines ?? 25)} onClick={() => addLine(index + 1)}>추가</button>
               <button type="button" className="button soft" aria-label={`${index + 1}번 줄 삭제`}
                 disabled={draft.lines.length <= 1} onClick={() => change({ lines: draft.lines.filter((item) => item.id !== line.id) })}>삭제</button>
             </div>

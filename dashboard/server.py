@@ -79,7 +79,7 @@ class NewProject(BaseModel):
     link: str | None = Field(default=None, max_length=500)
     style: str = Field(default="auto", max_length=60)
     aspect: Literal["9:16", "16:9"] = "9:16"
-    seconds: Annotated[int, Field(ge=20, le=300)] | Literal["auto"] = "auto"   # auto: 대본 AI가 자료 분량에 맞춰 정함
+    seconds: Annotated[int, Field(ge=20)] | Literal["auto"] = "auto"   # auto: 대본 AI가 자료 분량에 맞춰 정함
     voice: str = Field(default="auto", max_length=60)    # auto: 고른 음성 엔진의 기본 목소리
     engine: Literal["voicestudio", "elevenlabs"] = "voicestudio"
     autopilot: bool = True
@@ -131,7 +131,7 @@ class CompetitorChannel(BaseModel):
 class IdeaSettings(BaseModel):
     autopilot: bool = True
     aspect: Literal["9:16", "16:9"] = "9:16"
-    seconds: Annotated[int, Field(ge=20, le=300)] | Literal["auto"] = "auto"   # auto: AI가 아이템마다 판단
+    seconds: Annotated[int, Field(ge=20)] | Literal["auto"] = "auto"   # auto: AI가 아이템마다 판단
     voice: str | None = Field(default="auto", max_length=60)   # auto: 고른 엔진의 기본 목소리(ElevenLabs면 토막 뉴스는 Jisoo)
     engine: Literal["voicestudio", "elevenlabs"] = "voicestudio"
     style: str = Field(default="auto", max_length=60)

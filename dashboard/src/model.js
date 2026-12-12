@@ -20,8 +20,8 @@ export const FILM_SOURCE = { official: "공식 자료", news: "뉴스 기사", c
 export const MODES = { film: "애니메이션", longform: "롱폼", shorts: "쇼츠", gen: "만들기" };   // 새로 만들기 탭 순서
 export const FINISHES_ON_DONE = ["gen", "film"];   // 단계가 아니라 전체 DONE으로 끝나는 모드
 const EDIT_LABEL = "EDIT";
-export const studioName = (project) => ({ edit: EDIT_LABEL, gen: "GEN", shorts: "SHORTS", film: "FILM" }[project?.studio_mode] || EDIT_LABEL);
-export const projectLabel = (project) => project?.studio_mode === "shorts" ? MODES.shorts : MODES[project?.mode];
+export const studioName = (project) => ({ edit: EDIT_LABEL, gen: "GEN", shorts: "SHORTS", longform: "LONGFORM", film: "FILM" }[project?.studio_mode] || EDIT_LABEL);
+export const projectLabel = (project) => MODES[project?.studio_mode] || MODES[project?.mode];
 export const DRAFT_APPROVED = "가편 승인 · 본편 대기";
 export const STATUSES = {
   RUNNING: ["ON EDIT", "running"], WAITING_HUMAN_REVIEW: ["REVIEW WAIT", "review"],

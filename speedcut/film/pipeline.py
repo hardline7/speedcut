@@ -24,7 +24,7 @@ from speedcut.subs import timecode
 RESEARCH, SCRIPT, VOICE, RENDER, PUBLISH = "film_research", "film_script", "film_voice", "film_render", "film_publish"
 BROLL = "film_broll"
 SCRIPT_FILE = "work/film_script.json"
-MAX_EDIT_LINES = 25  # 최대 24줄인 새 대본에 기본 마무리 한 줄이 붙습니다.
+MAX_EDIT_LINES = 500  # 대본 전체 길이가 아니라 한 번에 추가할 수 있는 줄 수
 AudioMode = Literal["source", "music", "narration"]
 
 
@@ -37,7 +37,7 @@ class Brief(BaseModel):
     edit_reference: str | None = Field(default=None, max_length=500)
     style: str = Field(default="auto", max_length=60)
     aspect: str = Field(default="9:16", pattern=r"^(9:16|16:9)$")
-    seconds: int = Field(default=60, ge=20, le=300)
+    seconds: int = Field(default=60, ge=20)
     seconds_auto: bool = False   # True면 대본 AI가 자료 분량에 맞춰 길이(30~90초)를 정하고 seconds를 그 값으로 바꿉니다
     voice: str = narrator.DEFAULT_VOICE
     autopilot: bool = True   # False면 자료 조사·대본·음성마다 멈추고 사용자 확인을 받습니다.
@@ -81,7 +81,7 @@ class ScriptEdit(BaseModel):
     title: str = Field(min_length=1, max_length=150)
     hook_title: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]] = Field(min_length=1, max_length=2)
     logline: str = Field(max_length=300)
-    lines: list[ScriptEditLine] = Field(max_length=MAX_EDIT_LINES)
+    lines: list[ScriptEditLine]
     edit_ending: bool = False  # 구버전 편집기는 마지막 문구를 보내지 않습니다.
 
 
@@ -973,8 +973,8 @@ def _edit_script_payload(project, state, original, edit, closing=None):
             lines = script["lines"]
     if ending in positions and positions[ending] == len(lines):
         script["ending_line_id"] = positions[ending]
-    if len(lines) > MAX_EDIT_LINES:
-        raise ProjectError(f"대본은 {MAX_EDIT_LINES}줄까지 저장할 수 있습니다.")
+    if len(lines) > len(saved_lines) + MAX_EDIT_LINES:
+        raise ProjectError(f"한 번에 {MAX_EDIT_LINES}줄까지 추가할 수 있습니다.")
     if closing:
         script["closing_line_ids"] = [row.id for row in closing]
     elif closing_ids := script.get("closing_line_ids"):
@@ -1185,6 +1185,8 @@ def create_batch(home, items: list[dict], settings: dict) -> list[str]:
         # (Voice Studio면 첫 프로필, ElevenLabs면 토막 뉴스는 Jisoo).
         seconds = settings.get("seconds")
         seconds = ideas.seconds_of(category, item) if seconds in (None, "auto", 0) else int(seconds)
+        if seconds > 180:
+            kind = "explainer"
         voice = settings.get("voice")
         engine = settings.get("engine") if settings.get("engine") in narrator.ENGINES else "voicestudio"
         if voice in (None, "", "auto"):

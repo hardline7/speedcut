@@ -267,13 +267,15 @@ def _tts(value, narration: str) -> str:
     return decimal_pronunciation(text)
 
 
-def _story(value, line_count: int) -> dict:
+def _story(value, line_count: int | None = None) -> dict:
     if not isinstance(value, dict) or any(not isinstance(value.get(part), str) or not value[part].strip()
                                           for part in STORY_PARTS):
         raise ProjectError("story에 질문과 기·승·전·결을 각각 한 문장씩 적으세요.")
     story = {part: value[part].strip()[:360] for part in STORY_PARTS}
     if len({squeeze_text(text) for text in story.values()}) != len(STORY_PARTS):
         raise ProjectError("story의 각 항목에는 서로 다른 역할과 내용을 적으세요.")
+    if line_count is None:
+        return story
     turn_line = value.get("turn_line")
     first_middle_line = max(3, (line_count + 3) // 4)
     last_middle_line = min(line_count - 1, (3 * line_count + 3) // 4)
@@ -288,14 +290,7 @@ def _narration_budget(brief: dict, seconds: int | None = None) -> int:
     return budget(seconds if seconds is not None else brief["seconds"])
 
 
-def _validate(answer: dict, brief: dict, slugs: set[str], clips: set[str] | None = None,
-              evidence: dict[str, dict] | None = None) -> dict:
-    lines = answer.get("lines")
-    short_source = 0 < brief.get("source_seconds", 0) < 15
-    if not isinstance(lines, list) or (not 1 <= len(lines) <= 3 if short_source else not 4 <= len(lines) <= 24):
-        if short_source:
-            raise ProjectError("짧은 원본의 내레이션은 1~3줄이어야 합니다.")
-        raise ProjectError("lines는 4~24개여야 합니다.")
+def _clean_lines(lines, clips, evidence):
     clean = []
     source_errors = []
     for index, row in enumerate(lines, 1):
@@ -327,14 +322,21 @@ def _validate(answer: dict, brief: dict, slugs: set[str], clips: set[str] | None
                 clean[-1]["clip"] = identifier
     if source_errors:
         raise ProjectError("대본 출처 검증 · " + " / ".join(source_errors))
+    return clean
+
+
+def _validate(answer: dict, brief: dict, slugs: set[str], clips: set[str] | None = None,
+              evidence: dict[str, dict] | None = None) -> dict:
+    lines = answer.get("lines")
+    short_source = 0 < brief.get("source_seconds", 0) < 15
+    maximum = 24 * _chapter_count(brief["seconds"]) if is_longform(brief) else 24
+    if not isinstance(lines, list) or (not 1 <= len(lines) <= 3 if short_source else not 4 <= len(lines) <= maximum):
+        if short_source:
+            raise ProjectError("짧은 원본의 내레이션은 1~3줄이어야 합니다.")
+        raise ProjectError(f"lines는 4~{maximum}개여야 합니다.")
+    clean = _clean_lines(lines, clips, evidence)
     if evidence is not None and not any(row["source_ids"] for row in clean):
         raise ProjectError("대본 출처 검증 · 공식 자료나 기사로 뒷받침하는 사실을 본문에 넣어 주세요.")
-    choices = answer.get("styles")
-    picks = list(dict.fromkeys(slug for slug in choices if isinstance(slug, str) and slug in slugs)) if isinstance(choices, list) else []
-    if brief["style"] != "auto":
-        picks = [brief["style"], *[slug for slug in picks if slug != brief["style"]]]
-    if not picks and brief.get("presentation") != "footage":
-        raise ProjectError("styles에 목록에 있는 slug가 하나도 없습니다.")
     total = sum(len("".join(row["narration"].split())) for row in clean)
     seconds = brief["seconds"]
     if brief.get("seconds_auto"):
@@ -344,6 +346,25 @@ def _validate(answer: dict, brief: dict, slugs: set[str], clips: set[str] | None
     target = _narration_budget(brief, seconds)
     if not .6 * target <= total + ENDING_CHARS <= (target if brief.get("source_seconds") else 1.25 * target):
         raise ProjectError(f"내레이션 길이가 목표({target}자)와 너무 다릅니다: 마무리 문구 포함 {total + ENDING_CHARS}자.")
+    if brief.get("aspect") == "9:16" and not is_longform(brief):
+        squeeze = lambda text: "".join(text.split())
+        if not any(str(word).strip() for word in answer.get("keywords") or []):
+            raise ProjectError("keywords(핵심 키워드 1~3개)가 없습니다.")
+        if len(squeeze(clean[0]["narration"])) > FIRST_LINE_CHARS + 4:
+            raise ProjectError(f"쇼츠 첫 줄이 깁니다({len(squeeze(clean[0]['narration']))}자). "
+                               f"2초 안에 임팩트가 오도록 {FIRST_LINE_CHARS}자 이하로 줄이세요.")
+    story = None if short_source else _story(answer.get("story"), len(clean))
+    return {**_metadata(answer, brief, slugs, story),
+            **({"seconds": seconds} if brief.get("seconds_auto") else {}), "lines": clean}
+
+
+def _metadata(answer, brief, slugs, story):
+    choices = answer.get("styles")
+    picks = list(dict.fromkeys(slug for slug in choices if isinstance(slug, str) and slug in slugs)) if isinstance(choices, list) else []
+    if brief["style"] != "auto":
+        picks = [brief["style"], *[slug for slug in picks if slug != brief["style"]]]
+    if not picks and brief.get("presentation") != "footage":
+        raise ProjectError("styles에 목록에 있는 slug가 하나도 없습니다.")
     keywords = [" ".join(str(word).split())[:20] for word in answer.get("keywords") or [] if str(word).strip()][:3]
     hook = [" ".join(str(line).split()) for line in answer.get("hook_title") or [] if str(line).strip()][:2]
     if len(hook) != 2:
@@ -351,14 +372,6 @@ def _validate(answer: dict, brief: dict, slugs: set[str], clips: set[str] | None
     long = [line for line in hook if len("".join(line.split())) > HOOK_CHARS + 2]
     if long:
         raise ProjectError(f"hook_title 줄이 깁니다: {long}. 각 줄 {HOOK_CHARS}자 이하로 짧게 쓰세요.")
-    if brief.get("aspect") == "9:16":
-        squeeze = lambda text: "".join(text.split())
-        if not keywords:
-            raise ProjectError("keywords(핵심 키워드 1~3개)가 없습니다.")
-        if len(squeeze(clean[0]["narration"])) > FIRST_LINE_CHARS + 4:
-            raise ProjectError(f"쇼츠 첫 줄이 깁니다({len(squeeze(clean[0]['narration']))}자). "
-                               f"2초 안에 임팩트가 오도록 {FIRST_LINE_CHARS}자 이하로 줄이세요.")
-    story = None if short_source else _story(answer.get("story"), len(clean))
     title = " ".join(str(answer.get("title") or "").split())[:100]
     korean = lambda text: len(re.findall(r"[가-힣]", text))
     if korean(title) < 8 or any(korean(line) < 2 for line in hook):
@@ -366,7 +379,6 @@ def _validate(answer: dict, brief: dict, slugs: set[str], clips: set[str] | None
     if not 15 <= len(title) or title == " ".join(str(brief.get("title") or "").split()) or not re.search(r"[?!]", title):
         raise ProjectError(f"title을 다듬으세요('{title}'). 가제와 다른 제목(20~60자, ?나 ! 포함)을 쓰고 본문이 실제로 답하는 내용을 약속하세요.")
     return {
-        **({"seconds": seconds} if brief.get("seconds_auto") else {}),
         "title": title,
         "logline": str(answer.get("logline") or "").strip()[:300],
         "tone": " ".join(str(answer.get("tone") or "").split())[:50],
@@ -377,7 +389,6 @@ def _validate(answer: dict, brief: dict, slugs: set[str], clips: set[str] | None
         "keywords": keywords,
         "styles": picks[:3],
         "story": story,
-        "lines": clean,
     }
 
 
@@ -447,6 +458,102 @@ def append_ending(draft: dict) -> dict:
     return {**draft, "ending_line_id": number, "lines": [*draft["lines"], line]}
 
 
+def _chapter_count(seconds: int) -> int:
+    return (seconds + 74) // 75
+
+
+def is_longform(brief: dict) -> bool:
+    return (brief.get("presentation") != "footage" and not brief.get("seconds_auto")
+            and isinstance(brief.get("seconds"), (int, float)) and brief["seconds"] > 180)
+
+
+def _longform(brief, research, styles, agent, log, request, previous, problem, evidence):
+    """한 편을 설계하고 각 장을 따로 작성합니다. 마지막에만 결론을 붙입니다."""
+    seconds = brief["seconds"]
+    count = _chapter_count(seconds)
+    turn = count // 2
+    sources = [{key: row.get(key) for key in ("id", "source", "title", "description", "transcript", "published")}
+               for row in _grounding_rows(research)]
+    material = json.dumps({"topic": brief["topic"], "title": brief["title"], "sources": sources,
+                           "reference": research.get("video_analysis")}, ensure_ascii=False)
+    instructions = [DATA_NOTE, material]
+    if request:
+        instructions.append("사용자 수정 요청: " + request[:1000])
+        if previous:
+            instructions.append("기존 대본의 관련 없는 내용은 유지하세요. " + json.dumps(
+                [row["narration"] for row in previous["lines"]], ensure_ascii=False))
+    if problem:
+        instructions.append("이전 검토에서 나온 문제를 고치세요. " + problem[:1200])
+    log(f"롱폼 구성 · 약 {seconds}초를 {count}개 장으로 나눕니다.")
+    prompt = "\n".join([
+        f"한국어 롱폼 영상의 구성안만 작성합니다. {brief['aspect']} 화면, {seconds}초, 정확히 {count}개 장입니다.",
+        *STORY_RULES[:-1], *PACE_RULES, *HOOK_RULES, DIRECTION_RULES[0],
+        "story 각 항목은 서로 다른 한 문장입니다. 가제와 다른 한국어 제목 20~60자에 ? 또는 !를 넣으세요.",
+        f"chapters는 장마다 핵심 내용과 근거, 다음 장과 연결되는 지점을 한 문장씩 담은 문자열 배열입니다. "
+        f"{turn+1}장 첫 문장에서 전환을 시작하고 마지막 장에서만 제목의 질문에 답하세요. "
+        "같은 설명을 되풀이하지 마세요. 자료에 없는 사실을 꾸미지 마세요.",
+        AUTO_STYLE if brief["style"] == "auto" else f"지정한 스타일 {brief['style']}을 사용하세요.",
+        json.dumps([[s["slug"], s["name"]] for s in styles], ensure_ascii=False),
+        'JSON만 답합니다. {"title":"","logline":"","tone":"","mood":"","category":"","hook_title":["",""],'
+        '"keywords":[],"styles":[],"music":{},"story":{"question":"","setup":"","build":"","turn":"","payoff":""},'
+        '"chapters":["첫 장 설명","다음 장 설명"]}', *instructions])
+    outline = agents.parse_json(agents.ask_any(agent, prompt, log=log))
+    chapters = outline.get("chapters")
+    if (not isinstance(chapters, list) or len(chapters) != count
+            or not all(isinstance(text, str) and text.strip() for text in chapters)):
+        raise ProjectError(f"chapters에 정확히 {count}개 장을 문자열로 적으세요.")
+    # 기획 단계에서 제목, 스타일과 이야기 구조를 먼저 검사합니다.
+    story = _story(outline["story"])
+    _metadata(outline, brief, {s["slug"] for s in styles}, story)
+    context = json.dumps(outline, ensure_ascii=False)
+    rows = []
+    chars, extra = divmod(budget(seconds) - ENDING_CHARS, count)
+    for index, chapter in enumerate(chapters):
+        final = index == count - 1
+        if index == turn:
+            story["turn_line"] = len(rows) + 1
+        target = chars + int(index < extra)
+        prompt = "\n".join([
+            f"한국어 롱폼 영상 {index+1}/{count}장만 대본으로 씁니다. 이번 장의 역할: {chapter}",
+            f"이번 장의 전체 내레이션은 공백 제외 약 {target}자입니다. 12~18줄, 한 줄에 한 문장으로 자연스럽게 씁니다.",
+            "이전에 소개한 사실을 반복하지 마세요. 첫 문장에서 시청자의 궁금증을 잡으세요." if not index else
+            "인사나 도입을 반복하지 말고 앞 문장에서 이어 쓰세요. 직전 대사: " + " ".join(r["narration"] for r in rows[-3:]),
+            "첫 문장에 story.turn의 전환을 보여 주세요." if index == turn else "",
+            *(CLOSING_RULES if final else ["결론이나 마무리 질문 없이 다음 장으로 연결하세요. closing_lines는 생략합니다."]),
+            f"‘{ENDING}’은 마지막에 자동으로 붙입니다. 직접 쓰지 마세요.",
+            *DIRECTION_RULES[1:],
+            "caption은 짧고 균형 잡힌 자막, visual은 구체적인 화면 연출입니다. 수치와 단위를 붙여 쓰세요.",
+            "사실은 직접 확인한 공식 자료나 기사의 id를 source_ids에 1~4개 적고 연결 문장만 []를 씁니다." if evidence else "",
+            'JSON 객체만 답하세요. lines 배열의 각 줄과 마지막 장 closing_lines 두 줄의 형식은 '
+            '{"narration":"","tts":"","caption":"","visual":"","source_ids":[]} 입니다.',
+            "전체 구성: " + context, *instructions])
+        feedback = ""
+        for attempt in range(1, ATTEMPTS + 1):
+            log(f"롱폼 대본 · {index+1}/{count}장 ({attempt}/{ATTEMPTS})")
+            try:
+                response = agents.parse_json(agents.ask_any(agent, prompt + feedback, log=log))
+                body = response.get("lines")
+                closing = response.get("closing_lines") or []
+                if not isinstance(body, list) or not isinstance(closing, list) or len(closing) != (2 if final else 0):
+                    raise ProjectError("lines 배열을 쓰고 마지막 장에만 closing_lines 두 줄을 별도로 적으세요.")
+                part = body + closing
+                if not 4 <= len(part) <= 24:
+                    raise ProjectError("이번 장은 마무리를 포함해 4~24줄로 씁니다.")
+                clean = _clean_lines(part, None, evidence)
+                size = sum(len("".join(row["narration"].split())) for row in clean)
+                if not .8 * target <= size <= 1.2 * target:
+                    raise ProjectError(f"이번 장이 {size}자입니다. 공백 제외 {target}자에 맞추세요.")
+                if final:
+                    check_closing(clean)
+                rows.extend(part)
+                break
+            except ProjectError as exc:
+                if attempt == ATTEMPTS:
+                    raise ProjectError(f"{index+1}장 검증 실패 · {exc}") from exc
+                feedback = f"\n이번 장만 다시 작성하세요. {exc}"
+    return {**outline, "story": story, "lines": rows[:-2], "closing_lines": rows[-2:]}
+
+
 def write(brief: dict, research: dict, styles: list[dict], agent: str, *, log=print, request: str | None = None,
           previous: dict | None = None) -> dict:
     if brief.get("audio_mode") in {"source", "music"}:
@@ -469,9 +576,12 @@ def write(brief: dict, research: dict, styles: list[dict], agent: str, *, log=pr
         try:
             if problem and problem not in feedback:
                 feedback.append(problem)
-            prompt = _prompt(brief, research, styles, "\n".join(item[:1200] for item in feedback) or None,
-                             request, previous, rejected)
-            answer = agents.parse_json(agents.ask_any(agent, prompt, log=log))
+            if is_longform(brief):
+                answer = _longform(brief, research, styles, agent, log, request, previous, problem, evidence)
+            else:
+                prompt = _prompt(brief, research, styles, "\n".join(item[:1200] for item in feedback) or None,
+                                 request, previous, rejected)
+                answer = agents.parse_json(agents.ask_any(agent, prompt, log=log))
             if not short_source:
                 body, closing = answer.get("lines"), answer.get("closing_lines")
                 if not isinstance(body, list) or not isinstance(closing, list) or len(closing) != 2:

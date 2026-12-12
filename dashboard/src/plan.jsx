@@ -307,9 +307,10 @@ export function PlanPage({ projects, onOpen, onGenerated, refreshProjects }) {
           {chosen.length ? <ol className="queue-list">{chosen.map((key, index) => {
             const item = find(key);
             const category = key.split(":")[0];
-            const news = isNews(category, item);
-            const detail = [categoryLabel(category), news ? "토막 뉴스" : "설명",
-              settings.seconds === "auto" ? `${lengthOf(category, item)}초` : null,
+            const longform = settings.seconds > 180;
+            const news = !longform && isNews(category, item);
+            const detail = [categoryLabel(category), longform ? "롱폼" : news ? "토막 뉴스" : "설명",
+              longform ? `${settings.seconds / 60}분` : settings.seconds === "auto" ? `${lengthOf(category, item)}초` : null,
               settings.voice === "auto" && news && settings.engine === "elevenlabs" ? "Jisoo" : null, settings.agent === "codex" ? "Codex" : null].filter(Boolean).join(" · ");
             return <li key={key}><span className="step-number">{index + 1}</span>
               <span className="queue-title"><small>{detail}</small>{item.title}</span>

@@ -93,7 +93,7 @@ export function FilmOptions({ film, footage = false, batch = false, sourceDurati
     <label>작업 모델<select value={options.agent} onChange={(e) => change("agent", e.target.value)}>
       <option value="claude">Claude{personal("claude")}{mark(defaults?.agent === "claude")}</option>
       <option value="codex">Codex{personal("codex")}{mark(defaults?.agent === "codex")}</option></select></label>
-    <label>화면<select value={footage ? "9:16" : options.aspect} disabled={footage} onChange={(e) => change("aspect", e.target.value)}>
+    <label>화면<select value={footage ? "9:16" : options.aspect} disabled={footage || film.longform} onChange={(e) => change("aspect", e.target.value)}>
       <option value="9:16">세로 9:16{mark(defaults?.aspect === "9:16")}</option>
       <option value="16:9">가로 16:9{mark(defaults?.aspect === "16:9")}</option></select></label>
     {!footage && <div className="wide film-options-style">
@@ -108,9 +108,13 @@ export function FilmOptions({ film, footage = false, batch = false, sourceDurati
       onSelect={(slug) => { change("style", slug); setSamples(false); }} /></div>}
     {!footage && chosen && <small className="muted wide">{chosen.line}</small>}
     {children}
-    {!sourceDuration && <label>길이<select value={options.seconds} onChange={(e) => change("seconds", e.target.value === "auto" ? "auto" : Number(e.target.value))}>
+    {film.longform && <label className="wide">목표 길이 (분)
+      <input required type="number" min="4" step="1" value={film.minutes} onChange={(e) => film.setMinutes(e.target.value)} />
+      <small className="muted">4분부터 원하는 분량을 입력하세요. 실제 길이는 내레이션 속도에 따라 달라집니다. 길수록 제작 시간과 AI 사용량이 늘어납니다.</small>
+    </label>}
+    {!sourceDuration && !film.longform && <label>길이<select value={options.seconds} onChange={(e) => change("seconds", e.target.value === "auto" ? "auto" : Number(e.target.value))}>
       <option value="auto">AI 판단{batch ? " (아이템마다)" : " (자료 분량에 맞춤)"}{mark(defaults?.seconds === "auto")}</option>
-      {lengths.map((value) => <option key={value} value={value}>{value}초{mark(defaults?.seconds === value)}</option>)}</select></label>}
+      {lengths.filter((value) => !footage || value <= 180).map((value) => <option key={value} value={value}>{value > 180 ? value / 60 + "분" : value + "초"}{mark(defaults?.seconds === value)}</option>)}</select></label>}
     {narration && <>
     <label>음성 엔진<select value={options.engine} onChange={(e) => change("engine", e.target.value)}>
       <option value="voicestudio">Voice Studio{mark(defaults?.engine === "voicestudio")}</option>

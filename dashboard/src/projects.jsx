@@ -5,7 +5,7 @@ import { Icon, Status } from "./widgets";
 export const projectModes = ["film", "longform", "shorts", "gen"];
 
 function modeOf(project) {
-  if (project.studio_mode === "shorts") return "shorts";
+  if (["shorts", "longform"].includes(project.studio_mode)) return project.studio_mode;
   return project.mode;
 }
 

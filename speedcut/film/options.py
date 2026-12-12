@@ -21,7 +21,7 @@ DEFAULTS = {
     "engine": "voicestudio",    # Voice Studio
     "voice": "auto",            # 엔진의 기본 목소리(Voice Studio면 첫 프로필)
 }
-SECONDS = (30, 45, 60, 90, 120, 180)
+SECONDS = (30, 45, 60, 90, 120, 180, 300, 600, 900, 1200, 1800, 3600)
 NAME = "film_options"
 
 
@@ -35,8 +35,9 @@ def clean(value) -> dict:
         out["agent"] = value["agent"]
     if value.get("aspect") in ("9:16", "16:9"):
         out["aspect"] = value["aspect"]
-    if value.get("seconds") == "auto" or value.get("seconds") in SECONDS:
-        out["seconds"] = value["seconds"]
+    seconds = value.get("seconds")
+    if seconds == "auto" or (type(seconds) is int and seconds in SECONDS):
+        out["seconds"] = seconds
     if value.get("engine") in ("voicestudio", "elevenlabs"):
         out["engine"] = value["engine"]
     if isinstance(value.get("voice"), str) and 0 < len(value["voice"]) <= 60:

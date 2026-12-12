@@ -19,7 +19,7 @@ class Request(BaseModel):
 
 class Update(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    line: int = Field(ge=1, le=pipeline.MAX_EDIT_LINES)
+    line: int = Field(ge=1)
     narration: str | None = None
     tts: str | None = None
     caption: str | None = None
@@ -29,7 +29,7 @@ class Update(BaseModel):
 
 
 class Insert(pipeline.ScriptEditLine):
-    after: int = Field(ge=0, le=pipeline.MAX_EDIT_LINES)
+    after: int = Field(ge=0)
 
     @model_validator(mode="before")
     @classmethod
@@ -136,8 +136,6 @@ def propose(project, request):
     except ValidationError as exc:
         error = exc.errors(include_input=False, include_url=False)[0]
         loc = error["loc"]
-        if loc == ("lines",) and error["type"] == "too_long":
-            raise ProjectError(f"수정 후 대본이 {pipeline.MAX_EDIT_LINES}줄을 넘습니다. 줄 수를 줄여 주세요.") from exc
         fields = {"narration": "내레이션", "caption": "자막", "visual": "장면 설명", "tts": "발음",
                   "after": "삽입 위치", "line": "줄 번호", "summary": "요약", "hook_title": "첫 화면 제목",
                   "title": "제목", "logline": "한 줄 설명", "source_ids": "출처"}

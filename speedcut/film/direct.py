@@ -17,7 +17,7 @@ from threading import Event, Thread
 
 from speedcut import agents
 from speedcut.film import lemo, opening
-from speedcut.film.script import ENDING, squeeze_text
+from speedcut.film.script import ENDING, is_longform, squeeze_text
 from speedcut.project import ProjectError, atomic_text, file_hash
 
 TIMEOUT = 4 * 60 * 60
@@ -85,7 +85,18 @@ def shorts_rules(keywords: list[str], *, ending_caption: str | None = None) -> s
 def brief_markdown(brief: dict, script: dict, voice: dict, style: str, research_md: str,
                    visual_manifest: dict | None = None) -> str:
     short = ""
-    if brief["aspect"] == "9:16":
+    pacing = PACE
+    heading = hook_card(script.get("hook_title") or [], script["title"], style)
+    if is_longform(brief):
+        heading = "첫 화면 제목 · " + " / ".join(script.get("hook_title") or [script["title"]])
+        pacing = """
+## 롱폼 연출
+- 한 편의 영상으로 만드세요. 장별로 작업하되 화면 비율, 글꼴, 색과 내레이션 톤을 유지하세요.
+- 첫 화면에 제목을 보여 주고 장이 바뀔 때만 전환을 강조하세요. 긴 설명은 도표나 예시를 읽을 시간을 주세요.
+- 음성 순서와 길이를 보존하고 자막을 각 음성에 맞추세요. 각 줄 사이 간격은 약 0.15초입니다.
+- 자막은 의미 단위로 균형 있게 나누고 화면 좌우에 9% 이상 여백을 두세요. 마지막 음성까지 확인하세요.
+"""
+    elif brief["aspect"] == "9:16":
         last = script["lines"][-1] if script["lines"] else {}
         ending = last and (last["id"] == script.get("ending_line_id") or squeeze_text(last.get("narration")) == squeeze_text(ENDING))
         short = shorts_rules(script.get("keywords") or [], ending_caption=last["caption"] if ending else None)
@@ -131,7 +142,7 @@ def brief_markdown(brief: dict, script: dict, voice: dict, style: str, research_
 - Topic: {brief['topic']}
 - Logline: {script['logline']}
 
-{NEWS_FORMAT if brief.get("format") == "news" else ""}{hook_card(script.get("hook_title") or [], script['title'], style)}{PACE}{short}## Narration (이미 녹음됨)
+{NEWS_FORMAT if brief.get("format") == "news" else ""}{heading}{pacing}{short}## Narration (이미 녹음됨)
 내레이션은 SpeedCut이 {'ElevenLabs' if voice.get('provider') == 'elevenlabs' else 'edge-tts'}({voice['voice']})로 줄마다 말투·강조를 연출해 이미 녹음했습니다. 다시 만들지 말고 아래 파일을 그대로 쓰세요.
 줄 순서대로 이어 붙이고, 각 줄에 맞춰 화면을 바꾸세요. 자막은 caption을 쓰세요(숫자는 아라비아 숫자).
 

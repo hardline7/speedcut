@@ -136,12 +136,22 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
   const ranking = form.mode === "shorts" && form.shorts_workflow === "ranking";
   const rightsConfirmed = ranking ? form.rankRightsConfirmed : form.rights_confirmed;
   const footage = ranking || (form.mode === "shorts" && form.shorts_workflow === "footage");
-  const film = form.mode === "film" || footage;
+  const [editExisting, setEditExisting] = useState(false);
+  const [minutes, setMinutes] = useState("10");
+  const longform = form.mode === "longform" && !editExisting;
+  const film = form.mode === "film" || footage || longform;
   const fromUrl = footage && !ranking && form.sourceMethod === "url";
   const linked = fromUrl && form.link_clip?.requestUrl === form.source_url?.trim() ? form.link_clip : null;
   const sourceDuration = ranking || fromUrl || (footage && form.clips.length > 0 && form.duration_mode !== "edited");
   const audioMode = sourceDuration ? form.audio_mode || "source" : "narration";
-  const filmOptions = useFilmOptions(film);
+  const shared = useFilmOptions(film);
+  // 롱폼 기본값이 기획이나 쇼츠의 마지막 설정을 덮어쓰지 않게 합니다.
+  const filmOptions = { ...shared, longform, minutes, setMinutes };
+  if (shared.options && longform) {
+    filmOptions.options = { ...shared.options, aspect: "16:9", seconds: Number(minutes) * 60 };
+  } else if (shared.options && footage && shared.options.seconds > 180) {
+    filmOptions.options = { ...shared.options, seconds: "auto" };
+  }
   const rankCount = form.rankCount ?? filmOptions.rankCounts?.default ?? 5;
   const sourceClips = ranking ? Object.values(form.rankClips).filter((clip) => clip.assigned_rank <= rankCount) : form.clips;
   useEffect(() => {
@@ -278,7 +288,7 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
         left: linked.left, right: linked.right, top: linked.top, bottom: linked.bottom,
       }] : ranking ? sourceClips.map((clip) => ({ ...clip, assigned_label: rankLabels[clip.assigned_rank] || "" })) : sourceClips;
       try {
-        await onCreate(film ? { ...base, id: filmId(form.title), ...filmPayload(filmOptions.options, footage),
+        await onCreate(film ? { ...base, ...(longform ? { mode: "film" } : {}), id: filmId(form.title), ...filmPayload(filmOptions.options, footage),
           ...(ranking ? { ranking: { criterion: criterion.trim(), frame: rankFrame,
             headline: headlines.some(Boolean) ? headlines : null }, link: undefined, autopilot: true } : {}),
           ...(footage ? { clips: clipRows, linked_dub: !!linked, find_clips: !sourceDuration && find_clips,
@@ -292,6 +302,14 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
         <h2 id="create-mode-title">제작 유형</h2>
         <div className="form-modes" role="group" aria-labelledby="create-mode-title">{Object.entries(MODES).map(([key, label]) => <button type="button" key={key} aria-pressed={form.mode === key}
           className={form.mode === key ? "selected" : ""} disabled={busy} onClick={() => { assign("mode", key); onModeChange(key, form.shorts_workflow); }}>{label}</button>)}</div>
+        {form.mode === "longform" && <div className="film-modes" role="group" aria-label="롱폼 제작 방식">
+          <button type="button" aria-pressed={!editExisting} disabled={busy} className={!editExisting ? "selected" : ""}
+            onClick={() => setEditExisting(false)}>
+            <b>AI로 만들기</b><small>주제나 링크를 넣으면 장별로 대본을 쓰고 한 편의 가로 영상을 만듭니다.</small></button>
+          <button type="button" aria-pressed={editExisting} disabled={busy} className={editExisting ? "selected" : ""}
+            onClick={() => setEditExisting(true)}>
+            <b>기존 영상 편집</b><small>녹화한 화면과 음성 파일을 불러와 편집합니다.</small></button>
+        </div>}
         {form.mode === "shorts" && <div className="film-modes shorts-workflows" role="group" aria-label="쇼츠 제작 방식">
           <button type="button" aria-pressed={!footage} disabled={busy} className={!footage ? "selected" : ""} onClick={() => changeWorkflow("edit")}>
             <b>기존 영상 편집</b><small>촬영한 영상과 음성을 편집해 쇼츠를 만듭니다.</small></button>
