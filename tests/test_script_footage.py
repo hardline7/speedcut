@@ -38,13 +38,20 @@ def test_only_spoken_edits_switch_timing(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg is required")
-def test_manuscript_render_and_reedit(tmp_path, monkeypatch):
+def test_manuscript_render_and_reedit(tmp_path, monkeypatch, illustrated_scene):
     source = tmp_path / "source.mp4"
     ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=2", "-c:v", "libx264", source)
     monkeypatch.setattr(Jobs, "start", lambda self, id_, command, **_: {"id": id_})
     monkeypatch.setattr(footage, "describe_uploads", lambda folder, rows, **kw: rows)
     monkeypatch.setattr(pipeline.writer, "write", lambda *a, **kw: pytest.fail("rewrote manuscript"))
-    monkeypatch.setattr(pipeline.agents, "ask", lambda *a, **kw: '{"4":{"clip":"graphic","phrases":["24.5%"]}}')
+    def ask(name, prompt, **kwargs):
+        if "미술감독입니다" in prompt:
+            return '{"style":"blueprint"}'
+        if "벡터 애니메이션" in prompt:
+            assert "blueprint" in prompt
+            return illustrated_scene
+        return '{"4":{"clip":"graphic"}}'
+    monkeypatch.setattr(pipeline.agents, "ask", ask)
     monkeypatch.setattr(pipeline.bgm, "pick", lambda *a, **kw: None)
     monkeypatch.setattr(pipeline.bgm, "ensure_folders", lambda: None)
     monkeypatch.setattr(pipeline.bgm, "tracks", lambda: {"test": [source]})
@@ -83,6 +90,7 @@ def test_manuscript_render_and_reedit(tmp_path, monkeypatch):
         assert "안내입니다." in (item.output / "final.srt").read_text()
         catalog = timeline.assets(state)
         assert {r["kind"] for r in catalog.values()} == {"upload", "motion"}
+        assert all(r["style"] == "blueprint" for r in state.film_script_clips if r["kind"] == "motion")
         assert all(client.get(f"/api/projects/{item.root.name}/film/clips/{key}").status_code == 200 for key in catalog)
         stage = tmp_path / "package"
         stage.mkdir()
@@ -110,7 +118,8 @@ def test_manuscript_render_and_reedit(tmp_path, monkeypatch):
         assert len(timeline.read(plan)["lines"]) == 1
 
 
-def test_reviewed_ai_draft_outgrows_source(tmp_path, monkeypatch):
+@pytest.mark.parametrize("edited", [True, False])
+def test_reviewed_ai_draft_outgrows_source(tmp_path, monkeypatch, edited):
     item = Project(tmp_path / "draft")
     source = tmp_path / "sample.mp4"
     source.write_bytes(b"stub")
@@ -123,16 +132,18 @@ def test_reviewed_ai_draft_outgrows_source(tmp_path, monkeypatch):
     monkeypatch.setattr(footage, "describe_uploads", lambda folder, clips, **kw: clips)
     monkeypatch.setattr(pipeline.writer, "write", lambda *a, **kw: dict(
         title="영상", hook_title=["영상"], logline="", lines=[
-            dict(id=i, narration=f"기존 {i}", caption="자막", visual="") for i in (1, 2)]))
+            dict(id=i, narration=f"기존 {i}", caption="자막", visual="") for i in range(1, 3 if edited else 8)]))
     monkeypatch.setattr(pipeline.narrator, "synthesize", lambda draft, *a, **kw: {
         "durations": {str(row["id"]): 3 for row in draft["lines"]}, "total_sec": len(draft["lines"])*3})
     pipeline.initialize(item, brief, [(source, clip)])
     pipeline.run(item)
     pipeline.approve(item, clip_ids=["u1"])
     path = item.work / "film_script.json"
-    edit = pipeline.ScriptEdit(**timeline.read(path), revision=file_hash(path), edit_ending=True)
-    edit.lines.extend(pipeline.ScriptEditLine(narration=f"추가 {i}", caption="자막", visual="") for i in range(5))
-    revision = pipeline.save_script(item, edit)
+    revision = None
+    if edited:
+        edit = pipeline.ScriptEdit(**timeline.read(path), revision=file_hash(path), edit_ending=True)
+        edit.lines.extend(pipeline.ScriptEditLine(narration=f"추가 {i}", caption="자막", visual="") for i in range(5))
+        revision = pipeline.save_script(item, edit)
     monkeypatch.setattr(pipeline.writer, "write", lambda *a, **kw: pytest.fail("rewrote edited draft"))
     pipeline.approve(item, script_revision=revision)
     cues = timeline.read(item.work / "film_voice.json")["cues"]

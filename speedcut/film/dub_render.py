@@ -16,7 +16,7 @@ def subtitles(cues, frames):
                   "text": cue["text"]} for i, cue in enumerate(cues)])
 
 
-def render(project, clips, plan, target, preview, log):
+def render(project, clips, plan, target, preview, log, *, director=None):
     width, height = (768, 432) if preview else (1920, 1080)
     cache = project.work / "dub-cuts"
     project.mkdir(cache)
@@ -27,20 +27,23 @@ def render(project, clips, plan, target, preview, log):
         for index, shot in enumerate(plan["shots"], 1):
             length = shot["length"]
             text = plan["cues"][shot["line"]]["text"] if shot["clip"] == "graphic" else None
-            key = data_hash(["cut-v2", width, shot["clip"], shot["offset"], length, text, plan["fade"]])
+            if text is None:
+                source = sources[shot["clip"]]
+            elif director:
+                source = director.folder / director.clip(shot["line"], length)["file"]
+            else:
+                source = cache / script_footage.offline_clip(cache, text, length)["file"]
+            key = data_hash(["cut-v2", width, shot["clip"], shot["offset"], length,
+                             source.name if text is not None and director else text, plan["fade"]])
             cut = cache / (key + ".mp4")
             cuts.append(f"file '{cut.name}'\nduration {length/FPS:.9f}\n")
             if cut.exists():
                 continue
             log(f"장면 편집 · {index} / {len(plan['shots'])}")
-            if text is not None:
-                parts = script_footage._phrases({"narration": text}, {})
-                source = cache / script_footage.motion_clip(cache, parts, length, 608)["file"]
-            else:
-                source = sources[shot["clip"]]
-            # Leave the subtitle lane clear underneath the motion graphic.
-            w, h = (width*3//4, height*3//4) if text is not None else (width, height)
-            top = "(oh-ih)/6" if text is not None else "(oh-ih)/2"
+            # Local text diagrams need a separate subtitle lane. Illustrated scenes fill the frame.
+            inset = text is not None and not director
+            w, h = (width*3//4, height*3//4) if inset else (width, height)
+            top = "(oh-ih)/6" if inset else "(oh-ih)/2"
             vf = (f"setpts=PTS-STARTPTS,fps={FPS},scale={w}:{h}:force_original_aspect_ratio=decrease:"
                   f"force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:{top}:color=0x10192c,setsar=1,format=yuv420p,"
                   "tpad=stop_mode=clone:stop_duration=0.1")

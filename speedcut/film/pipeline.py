@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from speedcut import agents, filelock, notify, reasoning
-from speedcut.film import script_footage
+from speedcut.film import illustration, script_footage
 from speedcut.film.options import WorkModel
 from speedcut.core.state_manager import StateManager
 from speedcut.film import bgm, direct, footage, lemo, music, ranking, research, script as writer, script_scenes, timeline, voice as narrator
@@ -100,7 +100,9 @@ def check_brief(brief: Brief) -> Brief:
         if brief.presentation != "footage":
             raise ProjectError("편집 참고 영상은 실사 클립 쇼츠에서 사용합니다.")
         brief.edit_reference = footage.youtube_url(brief.edit_reference)
-    if brief.style != "auto" and brief.style not in lemo.style_slugs():
+    if brief.presentation == "footage":
+        illustration.check_style(brief.style)
+    elif brief.style != "auto" and brief.style not in lemo.style_slugs():
         raise ProjectError("lemo-opuscar 스타일 목록에 없는 스타일입니다.")
     if brief.audio_mode == "narration" and not narrator.known(brief.voice):
         raise ProjectError("목소리를 다시 골라 주세요.")
@@ -314,6 +316,8 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                                               and brief.audio_mode == "narration") if locked_duration else []
             timeline_frames = sum(frames for _, frames in sources)
             plan_brief = brief.model_dump()
+            if live_action:
+                plan_brief["style"] = "auto"  # Only the cutaway director needs the illustration style.
             if locked_duration:
                 plan_brief.update(source_seconds=timeline_frames / footage.FPS,
                                   seconds=max(1, round(timeline_frames / footage.FPS)), seconds_auto=False)
@@ -356,10 +360,8 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                 notify.film_waiting(project.root.name, brief.title, REVIEW[SCRIPT])
                 return
             script = _read(plan)
-            scripted = live_action and not brief.ranking and brief.audio_mode == "narration" and script.get("timing") == "narration"
-            if not scripted and _extra(state, "film_script_clips", None):
-                setattr(state, "film_script_clips", None)
-                manager.save(state)
+            narrated = live_action and not brief.ranking and brief.audio_mode == "narration"
+            scripted = narrated and script.get("timing") == "narration"
             if not locked_duration and brief.seconds_auto and isinstance(script.get("seconds"), int) and script["seconds"] != brief.seconds:
                 brief.seconds = script["seconds"]   # AI가 정한 길이를 뒤 단계(렌더·화면 표시)에서 씁니다
                 setattr(state, "film_brief", brief.model_dump())
@@ -387,7 +389,7 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                         if redo != VOICE:
                             narrator.remember_worker_take(spoken, brief.voice)
                         voice = narrator.synthesize({**script, "format": brief.format}, spoken, brief.voice, log=log)
-                        if scripted:
+                        if scripted or (narrated and locked_duration and footage.narration_length(script, voice) > timeline_frames):
                             voice["cues"] = footage.narration_cues(script, voice, script_footage.speech_frames(script, voice))
                         elif locked_duration:
                             voice["cues"] = footage.narration_cues(script, voice, timeline_frames)
@@ -399,11 +401,24 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                 notify.film_waiting(project.root.name, brief.title, REVIEW[VOICE])
                 return
             voice = _read(take)
+            # An AI draft may also run past the footage once we know the real speech length.
+            if narrated and not scripted:
+                available = timeline_frames if locked_duration else sum(
+                    round(((clip.get("end") or clip.get("duration") or 0) - clip.get("start", 0)) * footage.FPS)
+                    for clip in findings.get("clips", []))
+                if footage.narration_length(script, voice) > available:
+                    scripted = True
+                    script = {**script, "timing": "narration"}
+                    voice["cues"] = footage.narration_cues(script, voice, script_footage.speech_frames(script, voice))
+            if not scripted and _extra(state, "film_script_clips", None):
+                setattr(state, "film_script_clips", None)
+                manager.save(state)
             if scripted:
                 timeline_frames = script_footage.speech_frames(script, voice)
-                log(f"내 대본 {len(script['lines'])}줄 · 내레이션 기준 {timeline_frames / footage.FPS:.2f}초")
+                log(f"대본 {len(script['lines'])}줄 · 내레이션 기준 {timeline_frames / footage.FPS:.2f}초")
                 layout = ((findings.get("edit_reference") or {}).get("analysis") or {}).get("layout") or {}
-                shots = script_footage.compose(film / "clips", script, voice, findings.get("clips", []), layout, agent, log)
+                shots = script_footage.compose(film / "clips", script, voice, findings.get("clips", []), layout, agent, log,
+                                                style=brief.style)
                 sources = footage.source_timeline(shots)
                 if sum(size for _, size in sources) != timeline_frames:
                     raise ProjectError("대본과 화면 길이가 일치하지 않습니다.")
@@ -464,6 +479,8 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
             if live_action:
                 if scripted:
                     render_key.append(shots)
+                elif not locked_duration:
+                    render_key.extend([illustration.VERSION, brief.style, agent])
                 render_key.extend([clips, brief.channel_label, [file_hash(film / "clips" / clip["file"]) for clip in uploads]])
                 if locked_duration:
                     render_key.extend(["source-timeline", timeline_frames, brief.audio_mode,
@@ -489,7 +506,8 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                                                      channel_label=brief.channel_label, reference_layout=reference_layout, log=log)
                     elif live_action:
                         layout_options = {"reference_layout": reference_layout} if reference_layout else {}
-                        made = footage.render(film, script, voice, clips, channel_label=brief.channel_label, log=log, **layout_options)
+                        made = footage.render(film, script, voice, clips, channel_label=brief.channel_label,
+                                              agent=agent, style=brief.style, log=log, **layout_options)
                     else:
                         made = direct.render(film, lead=brief.agent, brief_text=direct.brief_markdown(
                             brief.model_dump(), script, voice, style, notes.read_text(encoding="utf-8"),

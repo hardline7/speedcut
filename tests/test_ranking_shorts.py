@@ -65,7 +65,7 @@ def test_rank_frame_preserves_legacy_defaults_and_applies_display_options(tmp_pa
     frame = ranking.FrameStyle(background="#143b42", accent="#55edb5", highlight="기록",
                                align="left", video_height=100, captions=False)
     target = tmp_path / "frame.png"
-    footage._frame(["코스 기록", "TOP 5"], "선정 이유", "", None, False, target, "",
+    footage._frame(["코스 기록", "TOP 5"], "선정 이유", None, target, "",
                    window=frame.window, accent=frame.accent, frame_style=frame)
     with Image.open(target) as image:
         assert image.getpixel((72, 160)) == (85, 237, 181)
@@ -82,7 +82,7 @@ def test_shortening_title_expands_video_up_and_keeps_both_title_lines_inside(tmp
     assert sum(compact.window) == sum(standard.window)
 
     target = tmp_path / "compact-title.png"
-    footage._frame(["코스 기록", "다섯 장면"], "", "", None, False, target, "",
+    footage._frame(["코스 기록", "다섯 장면"], "", None, target, "",
                    window=compact.window, accent=compact.accent, frame_style=compact)
     with Image.open(target) as image:
         reference = Image.new("RGB", image.size, compact.background)

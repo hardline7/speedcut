@@ -395,7 +395,7 @@ def _ranking_title(draw, hook, style):
             left += draw.textlength(content, font=font)
 
 
-def _frame(hook, caption, headline, clip, fallback, path, channel_label, *, window, accent, frame_style=None):
+def _frame(hook, caption, clip, path, channel_label, *, window, accent, frame_style=None):
     window_y, window_h = window
     img = Image.new("RGB", (WIDTH, HEIGHT), frame_style.background if frame_style else "#101219")
     draw = ImageDraw.Draw(img)
@@ -408,14 +408,6 @@ def _frame(hook, caption, headline, clip, fallback, path, channel_label, *, wind
             text, font = _fit(draw, line, 94, 46, 940, bold=True)
             draw.text((WIDTH / 2, 271 + i * 119), text, anchor="mm", font=font,
                       fill="#f7f8fd" if i == 0 else accent)
-    if fallback:
-        draw.rounded_rectangle((48, window_y + 18, WIDTH - 48, window_y + window_h - 18),
-                               36, fill="#262c3b", outline="#4c5366", width=3)
-        for x in range(96, WIDTH - 80, 48):
-            draw.line((x, window_y + 110, x, window_y + window_h - 105), fill="#313849", width=1)
-        draw.rectangle((136, 836, 220, 849), fill=accent)
-        text, font = _fit(draw, headline, 75, 34, 840, bold=True)
-        draw.text((WIDTH / 2, 956), text, anchor="mm", font=font, fill="#f7f8fd")
     if caption and (not frame_style or frame_style.captions):
         for size in range(62, 15, -2):
             font = ImageFont.truetype(str(FONTS / "Pretendard-SemiBold.otf"), size)
@@ -471,7 +463,7 @@ def render_source(film: Path, script: dict, voice: dict, sources: list[tuple[dic
     slots = {clip["rank"]: "" for clip, _ in sources if "rank" in clip}
     total = sum(frames for _, frames in sources) / FPS
     if script.get("timing") == "narration":
-        log(f"대본에 맞춰 실사와 모션 그래픽을 {total:.2f}초로 조립합니다.")
+        log(f"대본에 맞춰 실사와 보완 애니메이션을 {total:.2f}초로 조립합니다.")
     else:
         log(f"선택한 원본을 원래 속도로 {total:.2f}초 재생합니다.")
     stills = film / "stills"
@@ -505,7 +497,7 @@ def render_source(film: Path, script: dict, voice: dict, sources: list[tuple[dic
                 number = len(shots)
                 frame = temp / "frame.png"
                 segment = temp / f"{number}.mp4"
-                _frame(script["hook_title"], caption, caption, clip, False, frame, channel_label,
+                _frame(script["hook_title"], caption, clip, frame, channel_label,
                        window=window, accent=accent, frame_style=frame_style)
                 cached = None
                 if cache:
@@ -569,10 +561,14 @@ def render_source(film: Path, script: dict, voice: dict, sources: list[tuple[dic
 
 
 def render(film: Path, script: dict, voice: dict, assets: list[dict], *, channel_label: str = "",
-           reference_layout: dict | None = None, log=print) -> Path:
+           agent: str, style: str, reference_layout: dict | None = None, log=print) -> Path:
+    from speedcut.film import illustration
+
     layout = reference_layout or {}
     window = REFERENCE_WINDOWS.get(layout.get("window"), REFERENCE_WINDOWS["standard"])
     accent = REFERENCE_ACCENTS.get(layout.get("accent"), REFERENCE_ACCENTS["amber"])
+    director = illustration.Director(film / "clips", agent, style, script["title"],
+                                     [line["narration"] for line in script["lines"]], (WIDTH, window[1]), log)
     uploaded = [clip["id"] for clip in assets if clip["kind"] == "upload"]
     by_id = {clip["id"]: clip for clip in assets}
     stills = film / "stills"
@@ -593,7 +589,7 @@ def render(film: Path, script: dict, voice: dict, assets: list[dict], *, channel
                     paths[identifier] = ((film / "clips" / clip["file"]) if clip["kind"] == "upload"
                                          else _stock_file(clip, film / "clips"))
                 except (OSError, ProjectError) as error:
-                    log(f"클립을 불러오지 못해 그래픽으로 대체합니다 · {clip['name']} · {str(error)[:110]}")
+                    log(f"클립을 불러오지 못해 애니메이션으로 대체합니다 · {clip['name']} · {str(error)[:110]}")
                     paths[identifier] = None
             path = paths.get(identifier)
             lead = .3 if first else 0
@@ -605,18 +601,18 @@ def render(film: Path, script: dict, voice: dict, assets: list[dict], *, channel
             offset = positions.get(identifier, clip.get("start", 0) if clip else 0)
             frame, segment = temp / f"{i}.png", temp / f"{i}.mp4"
             log(f"클립 조립 {i+1}/{len(script['lines'])} · {clip['name'] if path else '그래픽'}")
-            _frame(script["hook_title"], line["caption"], line["caption"], clip if path else None, not path, frame,
-                   channel_label, window=window, accent=accent)
-            try:
-                _segment(frame, segment, frames, clip, path, offset, window=window)
-            except ProjectError:
-                if not path:
-                    raise
-                log(f"클립을 읽지 못해 그래픽으로 대체합니다 · {clip['name']}")
-                path = paths[identifier] = None
-                _frame(script["hook_title"], line["caption"], line["caption"], None, True, frame,
-                       channel_label, window=window, accent=accent)
-                _segment(frame, segment, frames, None, None, 0)
+            if path:
+                _frame(script["hook_title"], line["caption"], clip, frame, channel_label, window=window, accent=accent)
+                try:
+                    _segment(frame, segment, frames, clip, path, offset, window=window)
+                except ProjectError:
+                    log(f"클립을 읽지 못해 애니메이션으로 대체합니다 · {clip['name']}")
+                    path = paths[identifier] = None
+            if not path:
+                motion = director.clip(i, frames, line.get("visual", ""))
+                _frame(script["hook_title"], line["caption"], motion, frame, channel_label, window=window, accent=accent)
+                _segment(frame, segment, frames, motion, director.folder / motion["file"], 0, window=window)
+                used[motion["file"]] = motion
             if path:
                 end = clip.get("end") or clip["duration"]
                 positions[identifier] = offset + span if offset + span + .3 < end else clip.get("start", 0)

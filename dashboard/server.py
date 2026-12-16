@@ -770,7 +770,7 @@ def create_app(home: Path | None = None) -> FastAPI:
                         raise HTTPException(409, "이미 같은 이름의 프로젝트가 있습니다.")
                     pipeline.initialize(target, pipeline.Brief(
                         narration_text=narration_text, title=title or body.id, topic=topic, link=link or None, edit_reference=edit_reference or None,
-                        style="auto" if use_footage else body.style, aspect="9:16" if use_footage else body.aspect,
+                        style="auto" if rank_mode or (use_footage and audio_mode != "narration") else body.style, aspect="9:16" if use_footage else body.aspect,
                         seconds=60 if auto_length else body.seconds, seconds_auto=auto_length,
                         voice=voice, autopilot=True if rank_mode else body.autopilot, agent=body.agent,
                         reasoning_effort=body.reasoning_effort,
@@ -1432,7 +1432,7 @@ def create_app(home: Path | None = None) -> FastAPI:
 
     @app.get("/api/film/styles")
     def film_styles():
-        from speedcut.film import elevenlabs, lemo, voice
+        from speedcut.film import elevenlabs, illustration, lemo, voice
 
         engines = voice.engines()
         name = engines["elevenlabs"]["provider"]
@@ -1446,7 +1446,9 @@ def create_app(home: Path | None = None) -> FastAPI:
         # 기본 엔진은 Voice Studio. 목록이 비면(PC 워커·Voice Studio가 아직 안 알려 줌) ElevenLabs로 시작합니다.
         engine = "voicestudio" if engines["voicestudio"]["catalog"] else "elevenlabs"
         rows = engines["voicestudio"]["catalog"] + engines["elevenlabs"]["catalog"]
-        return {"styles": lemo.styles(), "voices": {row["id"]: f"{row['name']} (Voice Studio)" if row["id"].startswith("vs:")
+        styles = lemo.styles()
+        return {"styles": styles, "illustrationStyles": styles or illustration.catalog(),
+                "voices": {row["id"]: f"{row['name']} (Voice Studio)" if row["id"].startswith("vs:")
                                               else voice.label(row["id"]) for row in rows},
                 "catalog": engines[engine]["catalog"], "default_voice": engines[engine]["default_voice"],
                 "engine": engine, "engines": engines, "tts": tts, "ready": lemo.check()}

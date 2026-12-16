@@ -141,7 +141,7 @@ export function FilmScriptEdit({ projectId, detail, sources, page, onClose, onAp
           <label>한 줄 설명<textarea rows={2} value={draft.logline} maxLength={300} onChange={(event) => change({ logline: event.target.value })} /></label>
         </fieldset>
         {edit.narration && <fieldset disabled={locked} className="script-lines">
-          {edit.footage && <small className="muted">내레이션을 추가·수정·삭제하면 영상 길이도 바뀝니다. 촬영분이 부족한 구간은 모션 그래픽으로 채웁니다.</small>}
+          {edit.footage && <small className="muted">내레이션을 추가·수정·삭제하면 영상 길이도 바뀝니다. 촬영분이 부족한 구간은 대본에 맞는 애니메이션으로 채웁니다.</small>}
           <div className="script-lines-toolbar">
             <b>대본 {draft.lines.length}줄</b>
             <button className="button soft" type="button" disabled={draft.lines.length >= (edit.max_lines ?? 25)}

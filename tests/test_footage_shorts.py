@@ -13,7 +13,7 @@ from speedcut.project import Project
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg is required")
-def test_footage_short_uses_shared_review_render_and_publish(tmp_path, monkeypatch):
+def test_footage_short_uses_shared_review_render_and_publish(tmp_path, monkeypatch, illustrated_scene):
     source = tmp_path / "clip.mp4"
     ffmpeg("-f", "lavfi", "-i", "color=red:s=320x240:r=30:d=2",
            "-vf", "drawbox=x=0:y=60:w=320:h=120:color=green:t=fill",
@@ -48,6 +48,10 @@ def test_footage_short_uses_shared_review_render_and_publish(tmp_path, monkeypat
             ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=0.4", folder / f"{row['id']}.wav")
         return {"voice": voice, "durations": {str(row["id"]): .4 for row in script["lines"]}, "total_sec": 1.2}
 
+    def ask(agent, prompt, **kwargs):
+        assert agent == "codex" and "paper-popup" in prompt and "벡터 애니메이션" in prompt
+        return illustrated_scene
+    monkeypatch.setattr(pipeline.agents, "ask", ask)
     monkeypatch.setattr(pipeline.writer, "write", draft)
     monkeypatch.setattr(pipeline.narrator, "synthesize", synthesize)
     item = Project(tmp_path / "projects" / "footage-test")
@@ -55,7 +59,7 @@ def test_footage_short_uses_shared_review_render_and_publish(tmp_path, monkeypat
         upload = client.post("/api/uploads?filename=clip.mp4", content=source.read_bytes(),
                              headers={"Content-Type": "application/octet-stream"}).json()
         payload = {"id": item.root.name, "mode": "shorts", "shorts_workflow": "footage", "topic": "실사 편집",
-                   "agent": "codex", "find_clips": True, "autopilot": False,
+                   "agent": "codex", "style": "paper-popup", "find_clips": True, "autopilot": False,
                    "clips": [{"token": upload["token"], "name": "녹색 화면", "end": 1.5, "top": 25, "bottom": 25}]}
         assert client.post("/api/projects", json=payload).status_code == 422
         response = client.post("/api/projects", json={**payload, "rights_confirmed": True})

@@ -25,7 +25,7 @@ def test_interpolation_and_matching():
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="requires FFmpeg")
-def test_dub_editor(tmp_path, monkeypatch):
+def test_dub_editor(tmp_path, monkeypatch, illustrated_scene):
     calls = []
     monkeypatch.setattr(Jobs, "start", lambda self, id_, command, **_: {"id": id_})
     monkeypatch.setattr(pipeline.notify, "film_failed", lambda *a, **kw: None)
@@ -33,7 +33,12 @@ def test_dub_editor(tmp_path, monkeypatch):
         calls.append(path.name)
         return stt.Transcript([stt.Word(word, i, i+.9) for i, word in enumerate(["마당", "정원", "마무리"])], [])
     monkeypatch.setattr(stt.Recognizer, "transcribe", recognize)
+    drawings = []
     def choose(name, prompt, **kwargs):
+        if "벡터 애니메이션" in prompt:
+            assert "마무리" in prompt and "paper-popup" in prompt
+            drawings.append(prompt)
+            return illustrated_scene
         if name == "gemini":
             assert kwargs["files"][0].stat().st_size > 0
             return '{"s1":"정원","s2":"마당"}'
@@ -53,7 +58,7 @@ def test_dub_editor(tmp_path, monkeypatch):
             return client.post("/api/uploads?filename="+name, content=path.read_bytes(),
                                headers={"Content-Type": "application/octet-stream"}).json()["token"]
         clips = [{"token": upload(f"clip{i}.mp4", "testsrc2=s=320x180:r=30:d=1"), "name": str(i)} for i in range(2)]
-        payload = {"id": "garden", "mode": "longform", "autopilot": False, "dub": {"clips": clips,
+        payload = {"id": "garden", "mode": "longform", "style": "paper-popup", "autopilot": False, "dub": {"clips": clips,
                    "text": "마당\n정원\n마무리", "audio": upload("dub.mp3", "sine=frequency=440:duration=3"),
                    "music": upload("music.mp3", "sine=frequency=220:duration=1")}}
         response = client.post("/api/projects", json=payload)
@@ -73,6 +78,8 @@ def test_dub_editor(tmp_path, monkeypatch):
         assert client.post("/api/projects/garden/dub/render", json=request).status_code == 422
         pipeline.run(project)
         assert calls == ["dub.wav"]
+        assert len(drawings) == 1
+        assert manager.load().dub["illustration_style"] == "paper-popup"
         assert manager.load().status == "DONE"
         assert "새 자막" in (project.output / "final.srt").read_text(encoding="utf-8")
         for path, width in [(project.work / "rough_cut.mp4", 768), (project.output / "final.mp4", 1920)]:

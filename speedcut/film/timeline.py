@@ -366,7 +366,7 @@ def export_openfilm(project: Project, state, draft: dict, target: Path) -> None:
         with TemporaryDirectory(prefix="openfilm-", dir=target.parent) as tmp:
             temp = Path(tmp)
             backdrop = temp / "frame.png"
-            footage._frame(plan["hook_title"], "", "", None, False, backdrop, brief.get("channel_label", ""),
+            footage._frame(plan["hook_title"], "", None, backdrop, brief.get("channel_label", ""),
                            window=window, accent=accent)
             bundle.write(backdrop, "assets/frame.png")
             position, video_tags, source_audio, packed = 0, [], [], {}

@@ -29,7 +29,7 @@ function FilmFields({ form, assign, footage = false, film, sourceDuration, audio
         <textarea rows={6} maxLength={16000} placeholder="읽을 대본을 여기에 붙여 넣으세요. 비워 두면 AI가 작성합니다."
           value={form.narration_text || ""} onChange={(event) => assign("narration_text", event.target.value)} />
         <small className="muted">{scripted && `${form.narration_text.split("\n").filter((line) => line.trim()).length}줄 · `}
-          입력한 대본 그대로 읽습니다. 내레이션 길이에 맞춰 클립을 자르고 부족한 구간은 모션 그래픽으로 채웁니다. 최대 180초입니다.</small>
+          입력한 대본 그대로 읽습니다. 내레이션 길이에 맞춰 클립을 자르고 부족한 구간은 애니메이션으로 채웁니다. 최대 180초입니다.</small>
       </label>}
       <label>{linkedSource ? "편집 참고 영상 (YouTube · 선택)" : "참고 링크 (YouTube · 릴스 · 틱톡)"}
         <input type="url" placeholder="https://www.youtube.com/watch?v=…" value={form.link || ""} onChange={(e) => assign("link", e.target.value)} />
@@ -160,7 +160,7 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
   const scripted = footage && !ranking && !!form.narration_text?.trim();
   const sourceDuration = ranking || (scripted && form.clips.length > 0) || fromUrl || (footage && form.clips.length > 0 && form.duration_mode !== "edited");
   const audioMode = scripted ? "narration" : sourceDuration ? form.audio_mode || "source" : "narration";
-  const shared = useFilmOptions(film);
+  const shared = useFilmOptions(film || dubbed);
   // 롱폼 기본값이 기획이나 쇼츠의 마지막 설정을 덮어쓰지 않게 합니다.
   const filmOptions = { ...shared, longform, minutes, setMinutes };
   if (shared.options && longform) {
@@ -360,7 +360,7 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
         <button type="button" disabled={busy} aria-pressed={folderEdit} className={folderEdit ? "selected" : ""}
           onClick={() => { setFolderEdit(true); setError(""); }}><b>폴더 영상 + 더빙</b><small>여러 영상을 더빙과 대본에 맞춰 한 편으로 편집합니다.</small></button>
       </div>}
-      {dubbed && <DubFields draft={dubDraft} update={setDubDraft} busy={busy} title={form.title} setTitle={v => assign("title", v)} error={setError} />}
+      {dubbed && <DubFields catalog={shared.catalog} draft={dubDraft} update={setDubDraft} busy={busy} title={form.title} setTitle={v => assign("title", v)} error={setError} />}
       {!film && !dubbed && <section className="panel create-panel" aria-labelledby="create-media-title">
         <h2 id="create-media-title">콘텐츠 입력</h2>
         <div className="form-two"><label>프로젝트 ID<input required placeholder="my-edit" value={form.id} pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,95}" onChange={(event) => assign("id", event.target.value)} /></label>

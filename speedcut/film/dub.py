@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from speedcut import stt
 from speedcut.core.state_manager import StateManager
-from speedcut.film import bgm, dub_audio, dub_plan, dub_render
+from speedcut.film import bgm, dub_audio, dub_plan, dub_render, illustration
 from speedcut.film.dub_plan import FPS
 from speedcut.media import ffmpeg, run as execute
 from speedcut.project import ProjectError, atomic_text, data_hash, json_text
@@ -63,6 +63,8 @@ def initialize(project, body, resolve):
     if (project.root / "project.json").exists():
         raise ProjectError("같은 이름의 프로젝트가 있습니다.")
     inputs = body.dub
+    style = body.style if inputs.analyze else "auto"
+    illustration.check_style(style)
     lines = dub_plan.sentences(inputs.text)
     if not lines or not all(line.isprintable() for line in lines):
         raise ProjectError("대본에 읽을 문장을 입력해 주세요.")
@@ -101,7 +103,7 @@ def initialize(project, body, resolve):
     atomic_text(project.work / "dub-script.txt", inputs.text)
     StateManager(project).initialize("film", title=title, film_clips=clips,
         film_brief={"presentation": "dub", "title": title, "topic": title, "aspect": "16:9",
-                    "agent": body.agent, "autopilot": body.autopilot},
+                    "agent": body.agent, "autopilot": body.autopilot, "style": style},
         dub={"audio": keep(audio, project.work, "original-dub"), "model": body.model, "analyze": inputs.analyze,
              "silence": inputs.silence, "remove_fillers": inputs.remove_fillers,
              "music": keep(music, project.work, "music") if music else None, "auto_music": inputs.auto_music,
@@ -234,12 +236,20 @@ def run(project, manager, state):
     preview = dub["output"] == "preview"
     output = work / "rough_cut.mp4" if preview else project.output / "final.mp4"
     render_key = [plan, preview]
+    director = None
+    if dub["analyze"] and any(shot["clip"] == "graphic" for shot in plan["shots"]):
+        brief = state.film_brief
+        agent, style = brief["agent"], brief.get("style", "auto")
+        render_key.extend([illustration.VERSION, agent, style, brief["title"]])
+        director = illustration.Director(cache, agent, style, brief["title"],
+                                         [cue["text"] for cue in plan["cues"]], (1920, 1080), log)
     if "silence" in dub:
         render_key.append(state.steps["film_voice"].artifacts["work/dub.wav"])
     key = data_hash(render_key)
     with manager.step(state, "film_render", key, [output]) as hit:
         if not hit:
-            dub_render.render(project, clips, plan, output, preview, log)
+            dub_render.render(project, clips, plan, output, preview, log, director=director)
+            dub["illustration_style"] = director.style if director else None
     if preview:
         manager.wait(state, "가편집 확인 후 최종 렌더를 눌러 주세요.")
         return

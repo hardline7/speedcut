@@ -14,6 +14,7 @@ export function useFilmOptions(enabled = true) {
   const [catalog, setCatalog] = useState(null);
   const [options, setOptions] = useState(null);
   const [style, setStyle] = useState("auto");
+  const [illustrationStyle, setIllustrationStyle] = useState("auto");
   const [defaults, setDefaults] = useState(null);
   const [rankLayout, setRankLayout] = useState(null);
   const [rankCounts, setRankCounts] = useState(null);
@@ -36,6 +37,7 @@ export function useFilmOptions(enabled = true) {
     return () => { window.removeEventListener(SYNC, follow); clearTimeout(timer.current); };
   }, []);
   const change = (key, value) => {
+    if (key === "illustrationStyle") return setIllustrationStyle(value);
     if (key === "style") {
       setStyle(value);
       return;
@@ -55,16 +57,38 @@ export function useFilmOptions(enabled = true) {
   // auto 목소리가 실제로 어떤 목소리인지(미리 듣기·요약용)
   const engineInfo = catalog?.engines?.[options?.engine];
   const voiceId = options?.voice === "auto" ? engineInfo?.default_voice : options?.voice;
-  return { catalog, effortLevels, options: options && { ...options, style, reasoning_effort: options.efforts?.[options.agent] || "auto" }, defaults, rankLayout, rankCounts, lengths, change, error, voiceId };
+  return { catalog, effortLevels, options: options && { ...options, style, illustrationStyle, reasoning_effort: options.efforts?.[options.agent] || "auto" }, defaults, rankLayout, rankCounts, lengths, change, error, voiceId };
 }
 
 const mark = (on) => on ? " (기본)" : "";
 
+export function StylePicker({ catalog, value, onChange, illustration = false, isDefault = true }) {
+  const [samples, setSamples] = useState(false);
+  const samplesId = useId();
+  const styles = (illustration ? catalog?.illustrationStyles : catalog?.styles) || [];
+  const groups = {};
+  styles.forEach(row => { (groups[row.category] ||= []).push(row); });
+  const chosen = styles.find(row => row.slug === value);
+  return <>
+    <div className="wide film-options-style">
+      <label>{illustration ? "보완 애니메이션 스타일" : "스타일"}<select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="auto">AI 추천{mark(isDefault)}</option>
+        {Object.entries(groups).map(([group, rows]) => <optgroup key={group} label={group}>{rows.map((row) =>
+          <option key={row.slug} value={row.slug}>{row.name}</option>)}</optgroup>)}</select></label>
+      <button type="button" className="button soft" aria-expanded={samples} aria-controls={samples ? samplesId : undefined}
+        disabled={!styles?.length} onClick={() => setSamples((open) => !open)}>{samples ? "샘플 닫기" : "샘플 보기"}</button>
+    </div>
+    {samples && styles.length > 0 && <div className="wide"><FilmStyleSamples id={samplesId} styles={styles} value={value}
+      onSelect={(slug) => { onChange(slug); setSamples(false); }} /></div>}
+    {!illustration && chosen && <small className="muted wide">{chosen.line}</small>}
+    {illustration && <small className="muted wide">내레이션보다 촬영분이 짧으면 {value === "auto" ? "AI가 스타일을 골라 " : ""}
+      부족한 장면을 일러스트 애니메이션으로 만듭니다. 샘플은 스타일 참고용입니다.</small>}
+  </>;
+}
+
 export function FilmOptions({ film, footage = false, batch = false, scripted = false, sourceDuration = false, narration = true, ranking = false, children }) {
   const personal = usePersonalAI();
   const { catalog, options, defaults, lengths, change, error, voiceId } = film;
-  const [samples, setSamples] = useState(false);
-  const samplesId = useId();
   const player = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [voiceError, setVoiceError] = useState("");
@@ -72,9 +96,6 @@ export function FilmOptions({ film, footage = false, batch = false, scripted = f
   if (error) return <div className="error-inline">{error}</div>;
   if (!options || !catalog) return <small className="muted">제작 옵션을 불러오는 중입니다.</small>;
 
-  const groups = {};
-  (catalog.styles || []).forEach((row) => { (groups[row.category] ||= []).push(row); });
-  const chosen = catalog.styles?.find((row) => row.slug === options.style);
   const engine = catalog.engines?.[options.engine];
   const eleven = catalog.engines?.elevenlabs;
   const elevenName = eleven?.provider === "edge" ? "edge-tts" : "ElevenLabs";
@@ -110,17 +131,9 @@ export function FilmOptions({ film, footage = false, batch = false, scripted = f
     {options.reasoning_effort !== "auto" && <small className="wide muted">높은 강도는 시간과 사용량이 늘 수 있습니다. 지원 범위는 모델마다 다릅니다.</small>}
     {options.reasoning_effort !== "auto" && personal(options.agent) && <small className="wide muted">내 PC에서 추론 모드를 쓰려면 최신 AI 연결 앱이 필요합니다.</small>}
     {!scripted && !ranking && <small className="wide muted">자료 조사와 {narration ? "대본 작성" : "화면 제목 작성"}은 {options.agent === "codex" ? "Codex" : "Claude"}가 맡습니다.</small>}
-    {!footage && <div className="wide film-options-style">
-      <label>스타일<select value={options.style} onChange={(e) => change("style", e.target.value)}>
-        <option value="auto">AI 추천{mark(defaults?.style === "auto")}</option>
-        {Object.entries(groups).map(([group, rows]) => <optgroup key={group} label={group}>{rows.map((row) =>
-          <option key={row.slug} value={row.slug}>{row.name}</option>)}</optgroup>)}</select></label>
-      <button type="button" className="button soft" aria-expanded={samples} aria-controls={samples ? samplesId : undefined}
-        disabled={!catalog.styles?.length} onClick={() => setSamples((open) => !open)}>{samples ? "샘플 닫기" : "샘플 보기"}</button>
-    </div>}
-    {!footage && samples && <div className="wide"><FilmStyleSamples id={samplesId} styles={catalog.styles} value={options.style}
-      onSelect={(slug) => { change("style", slug); setSamples(false); }} /></div>}
-    {!footage && chosen && <small className="muted wide">{chosen.line}</small>}
+    {!ranking && <StylePicker illustration={footage} catalog={catalog}
+      value={footage ? options.illustrationStyle : options.style} isDefault={footage || defaults?.style === "auto"}
+      onChange={value => change(footage ? "illustrationStyle" : "style", value)} />}
     {children}
     <label className={sourceDuration || film.longform ? "wide" : ""}>화면<select value={footage ? "9:16" : options.aspect} disabled={footage || film.longform} onChange={(e) => change("aspect", e.target.value)}>
       <option value="9:16">세로 9:16{mark(defaults?.aspect === "9:16")}</option>
@@ -153,6 +166,6 @@ export function FilmOptions({ film, footage = false, batch = false, scripted = f
 
 // 제작 요청에 실을 값(한 편 만들기)
 export function filmPayload(options, footage) {
-  return { autopilot: options.autopilot, agent: options.agent, reasoning_effort: options.reasoning_effort, style: footage ? "auto" : options.style,
+  return { autopilot: options.autopilot, agent: options.agent, reasoning_effort: options.reasoning_effort, style: footage ? options.illustrationStyle || "auto" : options.style,
     aspect: footage ? "9:16" : options.aspect, seconds: options.seconds, engine: options.engine, voice: options.voice };
 }

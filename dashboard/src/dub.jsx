@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import { api, link } from "./model";
+import { StylePicker } from "./film-options";
 import "./dub.css";
 
 const VIDEO = ".mp4,.m4v,.mov,.mkv,.webm";
@@ -8,7 +9,7 @@ const seconds = (frames) => (frames / 30).toFixed(2);
 const fileKey = (file) => [file.webkitRelativePath || file.name, file.size, file.lastModified].join("/");
 
 export const emptyDub = { files: [], text: "", audio: null, music: null, musicMode: "none", volume: 12,
-  silence: "normal", removeFillers: true, analyze: true, fade: false, agent: "claude", model: "small", review: true };
+  silence: "normal", removeFillers: true, analyze: true, style: "auto", fade: false, agent: "claude", model: "small", review: true };
 
 export async function uploadDub(draft, upload, report, tokens) {
   if (!draft.files.length || !draft.audio || !draft.text.trim()) throw new Error("촬영 영상, 더빙 파일, 대본을 모두 넣어 주세요.");
@@ -28,7 +29,7 @@ export async function uploadDub(draft, upload, report, tokens) {
   }
   const clips = [];
   for (const file of draft.files) clips.push({ name: file.name, token: await send(file) });
-  return { mode: "longform", agent: draft.agent, model: draft.model, autopilot: !draft.review,
+  return { mode: "longform", style: draft.analyze ? draft.style : "auto", agent: draft.agent, model: draft.model, autopilot: !draft.review,
     dub: { clips, audio: await send(draft.audio), music: custom ? await send(draft.music) : null,
       silence: draft.silence, remove_fillers: draft.removeFillers,
       text: draft.text, volume: draft.volume, fade: draft.fade, auto_music: draft.musicMode === "auto", analyze: draft.analyze } };
@@ -43,7 +44,7 @@ function Mix({ draft, change, showMusic }) {
   </>;
 }
 
-export function DubFields({ draft, update, title, setTitle, busy, error }) {
+export function DubFields({ catalog, draft, update, title, setTitle, busy, error }) {
   const change = patch => update(old => ({ ...old, ...patch }));
   const folder = useRef();
   const individual = useRef();
@@ -93,7 +94,10 @@ export function DubFields({ draft, update, title, setTitle, busy, error }) {
         <option value="claude">Gemini 영상 분석 · Claude 편집</option><option value="codex">Gemini 영상 분석 · Codex 편집</option>
         <option value="local">파일 순서대로 · AI 전송 안 함</option>
       </select></label>
-      <small>{draft.analyze ? "Gemini에 대표 화면을, 편집 AI에 대본과 파일명, 장면 설명을 보냅니다. 연결이 없으면 파일 순서를 사용합니다." : "선택한 순서대로 원본 구간을 자릅니다."} 촬영분이 부족하면 대본으로 모션 그래픽을 만듭니다.</small>
+      {draft.analyze ? <>
+        <small>Gemini에 대표 화면을, 편집 AI에 대본과 파일명, 장면 설명을 보냅니다.</small>
+        <StylePicker illustration catalog={catalog} value={draft.style} onChange={style => change({style})} />
+      </> : <small>선택한 순서대로 자릅니다. 촬영분이 부족하면 기본 문구·숫자 그래픽을 넣습니다.</small>}
       <div className="form-two">
         <label>더빙 받아쓰기<select value={draft.model} onChange={e => change({model: e.target.value})}>
           <option value="small">빠르게 · small</option><option value="large-v3">정밀하게 · large-v3</option>
@@ -159,7 +163,7 @@ export function DubWorkspace({ project, busy, stop, retry, submit, upload }) {
       <section className="panel create-panel dub-player">
         <h2>{complete ? "완성 영상" : "미리보기"} · {seconds(draft.frames)}초</h2>
         {movie && <video key={movie.url} src={movie.url} controls ref={player} onTimeUpdate={e => setActive(draft.shots.findLastIndex(s => s.start <= e.currentTarget.currentTime*30))} />}
-        <div>촬영 영상 {clips.length}개 · AI 분석 {dub.analyzed}/{dub.windows}구간 · 모션 그래픽 {draft.shots.filter(s => s.clip === "graphic").length}개</div>
+        <div>촬영 영상 {clips.length}개 · AI 분석 {dub.analyzed}/{dub.windows}구간 · {dub.analyze ? "보완 애니메이션" : "기본 그래픽"} {draft.shots.filter(s => s.clip === "graphic").length}개</div>
         {dub.cleanup && <div>무음 {dub.cleanup.silence}곳 · 습관어와 반복 {dub.cleanup.filler}곳 · {seconds(dub.cleanup.saved_frames)}초 단축</div>}
         {dub.warnings.map(w => <small key={w}>{w}</small>)}
         {dirty && <small role="status">수정한 내용은 미리보기 갱신 또는 렌더를 누르면 저장됩니다.</small>}
@@ -181,7 +185,7 @@ export function DubWorkspace({ project, busy, stop, retry, submit, upload }) {
               <label>자막 시작<TimeField frames={cue.start} set={start => patch("cues", shot.line, {start})} /></label>
             </div>}
             <div><label>사용할 영상<select value={shot.clip} onChange={e => patch("shots", i, {clip: e.target.value, offset: 0})}>
-              <option value="graphic">모션 그래픽</option>
+              <option value="graphic">{dub.analyze ? "보완 애니메이션" : "기본 그래픽"}</option>
               {clips.map(c => <option key={c.id} value={c.id} disabled={c.frames < shot.length}>{c.id.slice(1)}. {c.name} · {seconds(c.frames)}초</option>)}
             </select></label>
             {shot.clip !== "graphic" && <label>원본 시작<TimeField frames={shot.offset} set={offset => patch("shots", i, {offset})} /></label>}
