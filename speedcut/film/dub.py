@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from speedcut import stt
 from speedcut.core.state_manager import StateManager
-from speedcut.film import bgm, dub_plan, dub_render
+from speedcut.film import bgm, dub_audio, dub_plan, dub_render
 from speedcut.film.dub_plan import FPS
 from speedcut.media import ffmpeg, run as execute
 from speedcut.project import ProjectError, atomic_text, data_hash, json_text
@@ -34,6 +34,8 @@ class Inputs(BaseModel):
     music: Upload | None = None
     auto_music: bool = False
     analyze: bool = True
+    silence: dub_audio.Strength = "normal"
+    remove_fillers: bool = True
     fade: bool = False
     volume: int = Field(default=12, ge=0, le=100)
 
@@ -101,6 +103,7 @@ def initialize(project, body, resolve):
         film_brief={"presentation": "dub", "title": title, "topic": title, "aspect": "16:9",
                     "agent": body.agent, "autopilot": body.autopilot},
         dub={"audio": keep(audio, project.work, "original-dub"), "model": body.model, "analyze": inputs.analyze,
+             "silence": inputs.silence, "remove_fillers": inputs.remove_fillers,
              "music": keep(music, project.work, "music") if music else None, "auto_music": inputs.auto_music,
              "fade": inputs.fade, "volume": inputs.volume, "output": "final" if body.autopilot else "preview"})
     return uploads
@@ -180,7 +183,11 @@ def run(project, manager, state):
             log(f"원문 {len(lines)}문장 유지")
             atomic_text(script, json_text({"title": state.title_hint, "logline": lines[0][:150],
                 "lines": [{"id": i, "narration": text, "caption": text, "visual": ""} for i, text in enumerate(lines, 1)]}))
-    with manager.step(state, "film_voice", data_hash([lines, dub["model"], windows]), [audio, initial]) as hit:
+    # Keep older projects and any hand-edited timelines on their original voice checkpoint.
+    voice_key = [lines, dub["model"], windows]
+    if "silence" in dub:
+        voice_key.extend(["cleanup-v1", dub["silence"], dub["remove_fillers"]])
+    with manager.step(state, "film_voice", data_hash(voice_key), [audio, initial]) as hit:
         if not hit:
             log("더빙 음성 인식 및 대본 시간 맞추기")
             ffmpeg("-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,mp3,wav,flac,aac,ogg",
@@ -196,6 +203,13 @@ def run(project, manager, state):
                 words = []
                 warnings.append("음성을 인식하지 못했습니다. 글자 수로 시간을 나눴습니다. 받아쓰기 모델과 자막 시간을 확인해 주세요.")
                 dub["output"] = "preview"
+            if "silence" in dub:
+                if words and (dub["silence"] != "off" or dub["remove_fillers"]):
+                    log("더빙에서 무음과 습관어 확인 중")
+                words, frames, stats = dub_audio.clean(audio, lines, words, frames, dub["silence"], dub["remove_fillers"])
+                dub["cleanup"] = stats
+                state.saved_seconds = stats["saved_frames"] / FPS
+                log(f"무음 {stats['silence']}곳 · 습관어 {stats['filler']}곳 · {state.saved_seconds:.2f}초 단축")
             cues = dub_plan.align(lines, words, frames)
             count = sum(c["estimated"] for c in cues)
             if count:
@@ -219,7 +233,10 @@ def run(project, manager, state):
     plan = dub["plan"]
     preview = dub["output"] == "preview"
     output = work / "rough_cut.mp4" if preview else project.output / "final.mp4"
-    key = data_hash([plan, preview])
+    render_key = [plan, preview]
+    if "silence" in dub:
+        render_key.append(state.steps["film_voice"].artifacts["work/dub.wav"])
+    key = data_hash(render_key)
     with manager.step(state, "film_render", key, [output]) as hit:
         if not hit:
             dub_render.render(project, clips, plan, output, preview, log)

@@ -8,7 +8,7 @@ const seconds = (frames) => (frames / 30).toFixed(2);
 const fileKey = (file) => [file.webkitRelativePath || file.name, file.size, file.lastModified].join("/");
 
 export const emptyDub = { files: [], text: "", audio: null, music: null, musicMode: "none", volume: 12,
-  analyze: true, fade: false, agent: "claude", model: "small", review: true };
+  silence: "normal", removeFillers: true, analyze: true, fade: false, agent: "claude", model: "small", review: true };
 
 export async function uploadDub(draft, upload, report, tokens) {
   if (!draft.files.length || !draft.audio || !draft.text.trim()) throw new Error("촬영 영상, 더빙 파일, 대본을 모두 넣어 주세요.");
@@ -30,6 +30,7 @@ export async function uploadDub(draft, upload, report, tokens) {
   for (const file of draft.files) clips.push({ name: file.name, token: await send(file) });
   return { mode: "longform", agent: draft.agent, model: draft.model, autopilot: !draft.review,
     dub: { clips, audio: await send(draft.audio), music: custom ? await send(draft.music) : null,
+      silence: draft.silence, remove_fillers: draft.removeFillers,
       text: draft.text, volume: draft.volume, fade: draft.fade, auto_music: draft.musicMode === "auto", analyze: draft.analyze } };
 }
 
@@ -93,16 +94,27 @@ export function DubFields({ draft, update, title, setTitle, busy, error }) {
         <option value="local">파일 순서대로 · AI 전송 안 함</option>
       </select></label>
       <small>{draft.analyze ? "Gemini에 대표 화면을, 편집 AI에 대본과 파일명, 장면 설명을 보냅니다. 연결이 없으면 파일 순서를 사용합니다." : "선택한 순서대로 원본 구간을 자릅니다."} 촬영분이 부족하면 대본으로 모션 그래픽을 만듭니다.</small>
-      <label>더빙 받아쓰기<select value={draft.model} onChange={e => change({model: e.target.value})}>
-        <option value="small">빠르게 · small</option><option value="large-v3">정밀하게 · large-v3</option>
-      </select></label>
+      <div className="form-two">
+        <label>더빙 받아쓰기<select value={draft.model} onChange={e => change({model: e.target.value})}>
+          <option value="small">빠르게 · small</option><option value="large-v3">정밀하게 · large-v3</option>
+        </select></label>
+        <label>무음 제거 강도<select value={draft.silence} onChange={e => change({silence: e.target.value})}>
+          <option value="off">끄기</option><option value="light">약하게</option>
+          <option value="normal">보통 (기본)</option><option value="strong">강하게</option>
+        </select></label>
+      </div>
+      <label className="footage-checkbox"><input type="checkbox" checked={draft.removeFillers}
+        onChange={e => change({removeFillers: e.target.checked})} />대본에 없는 습관어와 말 반복 제거</label>
+      <small>{draft.silence === "off" ? "무음 구간을 유지합니다." :
+        "더빙 앞뒤의 무음을 줄이고, 문장 사이에는 약 " + ({light: "0.75", normal: "0.5", strong: "0.3"})[draft.silence] + "초를 남깁니다. 긴 쉼은 조금 더 남깁니다."}
+        {" "}원본 길이를 유지하려면 두 옵션을 모두 끄세요.</small>
       <label>배경 음악<select value={draft.musicMode} onChange={e => change({musicMode: e.target.value})}>
         <option value="none">더빙만 사용</option><option value="auto">보관함에서 자동 선택</option><option value="file">내 파일 사용</option>
       </select></label>
       {draft.musicMode === "file" && <label>음악 파일<input type="file" accept={AUDIO} onChange={e => change({music: e.target.files[0]})} /></label>}
       <Mix draft={draft} change={change} showMusic={draft.musicMode !== "none"} />
       <label className="footage-checkbox"><input type="checkbox" checked={draft.review} onChange={e => change({review: e.target.checked})} />미리보기 확인 후 최종 렌더</label>
-      <small>가로 16:9 · 1920 × 1080 · 더빙 전체 길이</small>
+      <small>가로 16:9 · 1920 × 1080 · {draft.silence === "off" && !draft.removeFillers ? "원본 더빙 길이" : "편집한 더빙 길이"}</small>
     </section>
   </fieldset>;
 }
@@ -148,6 +160,7 @@ export function DubWorkspace({ project, busy, stop, retry, submit, upload }) {
         <h2>{complete ? "완성 영상" : "미리보기"} · {seconds(draft.frames)}초</h2>
         {movie && <video key={movie.url} src={movie.url} controls ref={player} onTimeUpdate={e => setActive(draft.shots.findLastIndex(s => s.start <= e.currentTarget.currentTime*30))} />}
         <div>촬영 영상 {clips.length}개 · AI 분석 {dub.analyzed}/{dub.windows}구간 · 모션 그래픽 {draft.shots.filter(s => s.clip === "graphic").length}개</div>
+        {dub.cleanup && <div>무음 {dub.cleanup.silence}곳 · 습관어와 반복 {dub.cleanup.filler}곳 · {seconds(dub.cleanup.saved_frames)}초 단축</div>}
         {dub.warnings.map(w => <small key={w}>{w}</small>)}
         {dirty && <small role="status">수정한 내용은 미리보기 갱신 또는 렌더를 누르면 저장됩니다.</small>}
         <fieldset className="new-form" disabled={busy}><Mix draft={draft} change={change} showMusic={!!draft.music} /></fieldset>

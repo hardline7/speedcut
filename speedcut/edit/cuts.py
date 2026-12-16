@@ -170,12 +170,13 @@ def pause_length(left: Word, right: Word) -> float:
     return 0.5 if SENTENCE_END.search(left.w.strip()) else 0.3
 
 
-def silence_proposals(words: list[Word], quiet: list[Span]) -> list[Proposal]:
+def silence_proposals(words: list[Word], quiet: list[Span], *, pause_scale: float = 1.0,
+                      allow_partial: bool = False) -> list[Proposal]:
     result = []
     quiet_index = 0
     for left, right in zip(words, words[1:]):
         gap = right.start - left.end
-        retained = pause_length(left, right)
+        retained = pause_length(left, right) * pause_scale
         remove = gap - retained
         if remove < 0.07:
             continue
@@ -185,6 +186,7 @@ def silence_proposals(words: list[Word], quiet: list[Span]) -> list[Proposal]:
         while quiet_index < len(quiet) and quiet[quiet_index].end <= first:
             quiet_index += 1
         idx = quiet_index
+        longest = None
         while idx < len(quiet) and quiet[idx].start < last:
             section = quiet[idx]
             lo, hi = max(first, section.start), min(last, section.end) - remove
@@ -195,7 +197,15 @@ def silence_proposals(words: list[Word], quiet: list[Span]) -> list[Proposal]:
                     f"무음 {gap:.3f}s 중 {retained:.1f}s 유지",
                 ))
                 break
+            if allow_partial:
+                available = Span(lo, min(last, section.end))
+                if available.duration >= .07 and (longest is None or available.duration > longest.duration):
+                    longest = available
             idx += 1
+        else:
+            # A breath can split a pause. A more aggressive setting must not skip the whole gap.
+            if longest is not None:
+                result.append(Proposal(longest, "silence", f"구간 안의 무음 {longest.duration:.3f}s 제거"))
     return result
 
 

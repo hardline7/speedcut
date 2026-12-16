@@ -96,3 +96,69 @@ def test_many_files_follow_audio_past_three_minutes():
     assert len({s["clip"] for s in shots}) == 48
     assert all(s["offset"] + s["length"] <= 120 for s in shots)
     assert all(a["start"] + a["length"] == b["start"] for a, b in zip(shots, shots[1:]))
+
+
+def test_protect_scripted_fillers_and_repetitions():
+    from speedcut.film.dub_audio import _extra_fillers
+
+    words = [stt.Word(text, n, n+.4) for n, text in enumerate(["그", "영상", "음", "이제", "꼭", "꼭", "보세요"])]
+    keep = ["그 영상 음 이제 꼭 꼭 보세요"]
+    assert not _extra_fillers(words, keep, 7)
+    extras = _extra_fillers(words, ["그 영상 이제 꼭 꼭 보세요"], 7)
+    assert len(extras) == 1 and extras[0].span.start < 2 < extras[0].span.end
+    words[2] = stt.Word("음", 2, 2.4, .1)
+    assert not _extra_fillers(words, ["그 영상 이제 꼭 꼭 보세요"], 7)
+    assert not _extra_fillers(words, ["전혀 다른 글입니다"], 7)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires FFmpeg")
+def test_dub_cleanup_remaps_timestamps(tmp_path):
+    import wave
+    from speedcut.film.dub_audio import clean
+
+    raw = tmp_path / "unmodified.wav"
+    # Give the filler a unique sample value to verify removal from the actual waveform.
+    with wave.open(str(raw), "wb") as f:
+        f.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+        for tenths, value in [(5, 0), (6, 3000), (3, 0), (3, 12000), (13, 0), (8, 4000), (10, 0)]:
+            f.writeframes(value.to_bytes(2, "little") * (tenths*4800*2))
+    words = [stt.Word("시작.", .5, 1.1), stt.Word("음", 1.4, 1.7), stt.Word("끝입니다.", 3, 3.8)]
+    lines = ["시작.", "끝입니다."]
+    path = tmp_path / "dub.wav"
+    results = []
+    for level in ["off", "light", "normal", "strong"]:
+        shutil.copyfile(raw, path)
+        mapped, frames, summary = clean(path, lines, words, 144, level, True)
+        assert summary["filler"] == 1
+        assert summary["silence"] == (0 if level == "off" else 3)
+        assert frames + summary["saved_frames"] == 144
+        assert [w.w.strip() for w in mapped] == lines
+        assert mapped[1].start < 3
+        with wave.open(str(path)) as f:
+            assert f.getnframes() == frames * 1600
+            assert (12000).to_bytes(2, "little") * 100 not in f.readframes(f.getnframes())
+            cue = dub_plan.align(lines, mapped, frames)[1]
+            f.setpos(cue["start"]*1600 + 2400)
+            assert int.from_bytes(f.readframes(1)[:2], "little") == 4000
+        results.append(frames)
+    assert all(a > b for a, b in zip(results, results[1:]))
+    shutil.copyfile(raw, path)
+    assert clean(path, lines, words, 144, "off", False)[:2] == (words, 144)
+    assert clean(path, lines, [], 144, "normal", True)[:2] == ([], 144)
+    assert raw.read_bytes() == path.read_bytes()
+    mapped, _, stats = clean(path, lines, words, 144, "normal", False)
+    assert len(mapped) == 3 and stats["filler"] == 0 and stats["silence"] > 0
+
+
+def test_strong_trim_respects_a_breath_inside_the_gap():
+    from speedcut.edit import cuts
+    from speedcut.film.dub_audio import _pauses
+    from speedcut.timeline import Span
+
+    words = [stt.Word("앞.", 0, 1), stt.Word("뒤.", 4, 5)]
+    quiet = [Span(1.1, 3.45), Span(3.65, 3.95)]
+    normal = _pauses(words, quiet, 5, 1)
+    strong = _pauses(words, quiet, 5, .6)
+    assert normal[0].span.duration < strong[0].span.duration
+    assert strong[0].span == quiet[0]
+    assert not cuts.silence_proposals(words, quiet, pause_scale=.6)
