@@ -88,7 +88,8 @@ def install(app, project, jobs, source_arg, home, *, studio_project):
                               for key, index in ranking.voice_ids(edit.ranking).items()}
         return {"revision": timeline.revision(draft), "edit": edit.model_dump(), "fps": timeline.FPS,
                 "title": state.title_hint, "hook": plan["hook_title"], "channel": brief.get("channel_label") or "",
-                "window": footage.REFERENCE_WINDOWS.get(layout.get("window"), footage.REFERENCE_WINDOWS["standard"]),
+                "window": footage.frame_window(layout, plan["hook_title"]),
+                "framing": brief.get("framing", "center"),
                 "accent": footage.REFERENCE_ACCENTS.get(layout.get("accent"), footage.REFERENCE_ACCENTS["amber"]),
                 "agent": brief.get("agent", "claude"), "audioMode": mode, "rankVoice": rank_voice,
                 "rankLayout": ranking.OVERLAY if edit.ranking else None,
@@ -97,6 +98,7 @@ def install(app, project, jobs, source_arg, home, *, studio_project):
                                  "url": f"{route}/clips/{key}",
                                  "strip": picture(clip),
                                  "sound": f"{route}/timeline/sound/source/{key}" if mode == "source" and clip.get("audio_file") else None,
+                                 "motion": clip.get("kind") == "motion",
                                  "crop": {prop: clip.get(prop, 0) for prop in ("top", "right", "bottom", "left")}}
                            for key, clip in clips.items()},
                 "bed": ({"name": draft["bed_label"], "url": f"{route}/timeline/sound/music/{draft['bed']}",

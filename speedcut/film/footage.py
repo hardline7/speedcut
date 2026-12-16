@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 from tempfile import TemporaryDirectory
+from typing import Literal
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -298,6 +299,36 @@ def recover_linked_audio(folder: Path, clip: dict, *, log) -> dict:
         return {**clip, "has_audio": True, "audio_file": audio_file}
 
 
+FRAME_VERSION = "footage-width-v1"
+Framing = Literal["center", "top", "bottom", "contain"]
+FOCUS = {"center": .5, "top": 0., "bottom": 1.}
+
+
+def frame_window(layout, hook):
+    """Use the space below the last title line. Leave room for two lines of captions."""
+    top = 466 if len(hook) > 1 and hook[1].strip() else 350
+    bottom = 1480 if (layout or {}).get("window") == "tall" else 1430
+    return top, bottom - top
+
+
+def display_size(stream):
+    angle = next((item["rotation"] for item in stream.get("side_data_list", []) if "rotation" in item),
+                 stream.get("tags", {}).get("rotate", 0))
+    w, h = stream["width"], stream["height"]
+    return (h, w) if abs(round(float(angle))) % 180 == 90 else (w, h)
+
+
+def frame_crop(clip, width, height, window, framing="center"):
+    """Trim only the excess height inside the user's selected rectangle."""
+    crop = {key: clip.get(key, 0) for key in ("top", "right", "bottom", "left")}
+    if framing in FOCUS and clip.get("kind") != "motion":
+        visible_w = width * (100 - crop["left"] - crop["right"])
+        excess = max(0, 100 - crop["top"] - crop["bottom"] - visible_w * window[1] / WIDTH / height)
+        crop["top"] += excess * FOCUS[framing]
+        crop["bottom"] += excess * (1 - FOCUS[framing])
+    return crop
+
+
 def _crop(top, bottom, left=0, right=0) -> str:
     return (f"crop=trunc(iw*{(100-left-right)/200})*2:trunc(ih*{(100-top-bottom)/200})*2:"
             f"trunc(iw*{left/200})*2:trunc(ih*{top/200})*2")
@@ -426,7 +457,7 @@ def _frame(hook, caption, clip, path, channel_label, *, window, accent, frame_st
 
 
 def _segment(frame: Path, destination: Path, frames: int, clip: dict | None, path: Path | None, offset: float,
-             *, window=(WINDOW_Y, WINDOW_H), slate: Path | None = None, background="#101219") -> None:
+             *, window=(WINDOW_Y, WINDOW_H), slate: Path | None = None, background="#101219", framing="center") -> None:
     window_y, window_h = window
     inputs = ["-loop", "1", "-framerate", FPS, "-i", frame]
     if clip and path:
@@ -434,9 +465,14 @@ def _segment(frame: Path, destination: Path, frames: int, clip: dict | None, pat
         end = clip.get("end") or clip["duration"]
         inputs += ["-ss", f"{offset:.3f}", "-protocol_whitelist", "file,pipe", "-threads", "2", "-i", path]
         source_span = min(end - offset, frames / FPS + .15)
+        sizing = f"scale={WIDTH}:{window_h}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+        if framing in FOCUS and clip.get("kind") != "motion":
+            # FFmpeg has already applied the camera rotation and the user's crop.
+            sizing = (f"crop=iw:min(ih\\,2*ceil(iw*{window_h}/{2*WIDTH})):0:(ih-oh)*{FOCUS[framing]},"
+                      f"scale={WIDTH}:-2,crop=iw:min(ih\\,{window_h}):0:(ih-oh)*{FOCUS[framing]}")
         graph = (f"[1:v:0]trim=duration={max(.034, source_span):.6f},setpts=PTS-STARTPTS,"
                  f"{_crop(top, bottom, clip.get('left', 0), clip.get('right', 0))},"
-                 f"scale={WIDTH}:{window_h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,"
+                 f"{sizing},setsar=1,"
                  f"pad={WIDTH}:{window_h}:(ow-iw)/2:(oh-ih)/2:color=0x{background[1:]},"
                  f"fps={FPS},tpad=stop_mode=clone:stop_duration={frames/FPS:.3f}[clip];"
                  f"[0:v][clip]overlay=0:{window_y}:eof_action=repeat[base]")
@@ -454,10 +490,12 @@ def render_source(film: Path, script: dict, voice: dict, sources: list[tuple[dic
                   audio_mode: str, channel_label: str, reference_layout: dict | None,
                   captions: list[dict] | None = None, voice_folder: Path | None = None, frame_style=None, log=print) -> Path:
     layout = reference_layout or {}
-    window = REFERENCE_WINDOWS.get(layout.get("window"), REFERENCE_WINDOWS["standard"])
+    window = frame_window(layout, script["hook_title"])
+    framing = layout.get("framing", "center")
     accent = REFERENCE_ACCENTS.get(layout.get("accent"), REFERENCE_ACCENTS["amber"])
     if frame_style:
         window, accent = frame_style.window, frame_style.accent
+        framing = "contain"
     cues = voice.get("cues", [])
     overlays = cues if captions is None else captions
     slots = {clip["rank"]: "" for clip, _ in sources if "rank" in clip}
@@ -501,7 +539,7 @@ def render_source(film: Path, script: dict, voice: dict, sources: list[tuple[dic
                        window=window, accent=accent, frame_style=frame_style)
                 cached = None
                 if cache:
-                    key = data_hash(["speech-v1", digest, file_hash(frame), offset, right-left, clip["end"],
+                    key = data_hash([FRAME_VERSION, framing, digest, file_hash(frame), offset, right-left, clip["end"],
                                      window, [clip.get(k, 0) for k in ("top", "bottom", "left", "right")]])
                     cached = cache / f"{key}.mp4"
                     active.add(cached)
@@ -509,7 +547,7 @@ def render_source(film: Path, script: dict, voice: dict, sources: list[tuple[dic
                     shutil.copyfile(cached, segment)
                     reused += 1
                 else:
-                    _segment(frame, segment, right - left, clip, path, offset, window=window, slate=slate,
+                    _segment(frame, segment, right - left, clip, path, offset, window=window, slate=slate, framing=framing,
                              background=frame_style.background if frame_style else "#101219")
                     if cached:
                         part = temp / "cache.mp4"
@@ -565,7 +603,8 @@ def render(film: Path, script: dict, voice: dict, assets: list[dict], *, channel
     from speedcut.film import illustration
 
     layout = reference_layout or {}
-    window = REFERENCE_WINDOWS.get(layout.get("window"), REFERENCE_WINDOWS["standard"])
+    window = frame_window(layout, script["hook_title"])
+    framing = layout.get("framing", "center")
     accent = REFERENCE_ACCENTS.get(layout.get("accent"), REFERENCE_ACCENTS["amber"])
     director = illustration.Director(film / "clips", agent, style, script["title"],
                                      [line["narration"] for line in script["lines"]], (WIDTH, window[1]), log)
@@ -604,7 +643,7 @@ def render(film: Path, script: dict, voice: dict, assets: list[dict], *, channel
             if path:
                 _frame(script["hook_title"], line["caption"], clip, frame, channel_label, window=window, accent=accent)
                 try:
-                    _segment(frame, segment, frames, clip, path, offset, window=window)
+                    _segment(frame, segment, frames, clip, path, offset, window=window, framing=framing)
                 except ProjectError:
                     log(f"클립을 읽지 못해 애니메이션으로 대체합니다 · {clip['name']}")
                     path = paths[identifier] = None

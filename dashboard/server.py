@@ -95,6 +95,7 @@ class NewProject(WorkModel):
     linked_dub: bool = False
     source_url: str | None = Field(default=None, max_length=500)
     channel_label: str = Field(default="", max_length=40)
+    framing: Literal["center", "top", "bottom", "contain"] = "center"
     audio_mode: Literal["source", "music", "narration"] | None = None
     duration_mode: Literal["source", "edited"] | None = None
     manual_edit: bool = False
@@ -776,6 +777,7 @@ def create_app(home: Path | None = None) -> FastAPI:
                         reasoning_effort=body.reasoning_effort,
                         presentation="footage" if use_footage else "animation",
                         channel_label=channel_label, audio_mode=audio_mode, duration_mode=duration_mode,
+                        framing=body.framing if use_footage and not rank_mode else "center",
                         ranking=body.ranking if rank_mode else None,
                         manual_edit=rank_mode or (use_footage and body.manual_edit),
                         concat_editable=bool(renderq.enabled() and ((not use_footage) or duration_mode == "source")),

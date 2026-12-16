@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from dashboard import data
-from speedcut.film import concat_footage, openfilm_import, openfilm, openfilm_assistant, openfilm_mcp, timeline
+from speedcut.film import concat_footage, footage, openfilm_import, openfilm, openfilm_assistant, openfilm_mcp, timeline
 from speedcut.project import ENGINE, ProjectError, atomic_text, json_text
 
 STUDIO_TOOLS = ENGINE / "dashboard/tools"
@@ -247,6 +247,10 @@ def _stage(studio, item, state, draft):
                 with ZipFile(package) as bundle:
                     bundle.extractall(exported)
             exported.replace(project_path)
+            if draft and not concat_footage.current(item):
+                atomic_text(folder / "framing-version", footage.FRAME_VERSION)
+    elif draft and not concat_footage.current(item):
+        openfilm_import.upgrade_footage(project_path, item, state)
     native = studio.register(project_path)
     version = timeline.revision(draft) if draft is not None else openfilm.movie_stamp(item)
     if (folder / "studio.json").is_file():

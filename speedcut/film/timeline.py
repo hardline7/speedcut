@@ -307,7 +307,7 @@ def render(project: Project, state, draft: dict, plan: dict, voice: dict, layout
     if edit.ranking:
         plan = {**plan, "hook_title": edit.ranking.headline}
     made = footage.render_source(project.root / "film", plan, sounds_voice, sources, audio_mode=mode,
-                                 channel_label=brief.get("channel_label", ""), reference_layout=layout,
+                                 channel_label=brief.get("channel_label", ""), reference_layout={**(layout or {}), "framing": brief.get("framing", "center")},
                                  captions=overlays, log=log, **rank_options)
     with TemporaryDirectory(prefix="timeline-render-", dir=project.output) as tmp:
         final = Path(tmp) / "final.mp4"
@@ -341,9 +341,20 @@ def picture_box(clip: dict, width: int, height: int, window: tuple[int, int]) ->
             y + (area_h - visible_h * scale) / 2 - h * top / 100, w, h, top, right, bottom, left)
 
 
+VTT_STYLE = "STYLE\n::cue { font-size: 2.5cqh; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }"
+VTT_POSITION = "line:81%,center position:50% size:92%"
+
+
+def picture_style(box):
+    x, y, w, h, top, right, bottom, left = box
+    return (f"left:{x:.3f}px;top:{y:.3f}px;width:{w:.3f}px;height:{h:.3f}px;"
+            f"clip-path:inset({top}% {right}% {bottom}% {left}%)")
+
+
 def export_openfilm(project: Project, state, draft: dict, target: Path) -> None:
     """Write a portable OpenFilm project. The project contains media, never server URLs."""
     from speedcut.media import probe
+    from speedcut.film.openfilm_import import browser_copy
 
     catalog = assets(state)
     bed = bed_path(project, draft["bed"])
@@ -352,7 +363,7 @@ def export_openfilm(project: Project, state, draft: dict, target: Path) -> None:
     voice = read(project.work / "film_voice.json")
     findings = read(project.work / "film_research.json")
     layout = ((findings.get("edit_reference") or {}).get("analysis") or {}).get("layout") or {}
-    window = footage.REFERENCE_WINDOWS.get(layout.get("window"), footage.REFERENCE_WINDOWS["standard"])
+    window = footage.frame_window(layout, plan["hook_title"])
     accent = footage.REFERENCE_ACCENTS.get(layout.get("accent"), footage.REFERENCE_ACCENTS["amber"])
     brief = state.model_extra["film_brief"]
     mode = brief.get("audio_mode", "narration")
@@ -374,16 +385,19 @@ def export_openfilm(project: Project, state, draft: dict, target: Path) -> None:
                 clip = catalog[row.asset]
                 path = film / "clips" / clip["file"]
                 if row.asset not in packed:
+                    if path.suffix.lower() == ".mov":
+                        path = browser_copy(path, temp / f"{row.asset}.mp4")
                     stream = next(item for item in probe(path)["streams"] if item["codec_type"] == "video")
                     uri = f"assets/{row.asset}{path.suffix}"
                     bundle.write(path, uri)
-                    packed[row.asset] = (uri, picture_box(clip, stream["width"], stream["height"], window))
+                    width, height = footage.display_size(stream)
+                    crop = footage.frame_crop(clip, width, height, window, brief.get("framing", "center"))
+                    packed[row.asset] = (uri, picture_style(picture_box(crop, width, height, window)))
                     if mode == "source" and clip.get("audio_file"):
                         bundle.write(film / "clips" / clip["audio_file"], f"assets/{row.asset}-audio.m4a")
-                uri, (x, y, w, h, top, right, bottom, left) = packed[row.asset]
+                uri, place = packed[row.asset]
                 at = seconds(position)
                 trimmed = f"#t={seconds(row.start)},{seconds(row.end)}"
-                place = f"left:{x:.3f}px;top:{y:.3f}px;width:{w:.3f}px;height:{h:.3f}px;clip-path:inset({top}% {right}% {bottom}% {left}%)"
                 volume = 1 if mode == "source" and not clip.get("audio_file") else 0
                 video_tags.append(f'<video id="clip-{row.id}" src="{uri}{trimmed}" at="{at}" volume="{volume}" style="{place}"></video>')
                 if mode == "source" and clip.get("audio_file"):
@@ -418,9 +432,9 @@ def export_openfilm(project: Project, state, draft: dict, target: Path) -> None:
                              f'at="{seconds(edit.music.start)}" volume="{edit.music.volume / 100:.2f}"></audio>')
             caption_tag = ""
             if edit.captions:
-                vtt = ["WEBVTT", ""]
+                vtt = ["WEBVTT", "", VTT_STYLE, ""]
                 for row in edit.captions:
-                    vtt.extend([f"{timecode(row.start / FPS, '.')} --> {timecode(row.end / FPS, '.')} line:82% position:50%",
+                    vtt.extend([f"{timecode(row.start / FPS, '.')} --> {timecode(row.end / FPS, '.')} {VTT_POSITION}",
                                 escape(" ".join(row.text.split())), ""])
                 bundle.writestr("captions.vtt", "\n".join([*vtt, ""]))
                 caption_tag = '<section title="자막"><track kind="captions" srclang="ko" label="한국어" src="captions.vtt"></section>'

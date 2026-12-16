@@ -15,10 +15,16 @@ export function rankWindow(frame) {
   return [titleHeight, bottom - titleHeight];
 }
 
-export function videoBox([y, height], picture, crop) {
+export function videoBox([y, height], picture, crop, framing = "contain") {
   if (!picture) return { top: `${y / 19.2}%`, height: `${height / 19.2}%`, width: "100%" };
-  const { top = 0, right = 0, bottom = 0, left = 0 } = crop;
+  let { top = 0, right = 0, bottom = 0, left = 0 } = crop;
   const cw = picture.width * (1 - Math.min(99, left + right) / 100);
+  if (framing !== "contain") {
+    const extra = Math.max(0, 100 - top - bottom - 100 * cw * height / (1080 * picture.height));
+    const focus = framing === "top" ? 0 : framing === "bottom" ? 1 : .5;
+    top += extra * focus;
+    bottom += extra * (1 - focus);
+  }
   const ch = picture.height * (1 - Math.min(99, top + bottom) / 100);
   const scale = Math.min(1080 / cw, height / ch);
   const w = picture.width * scale, h = picture.height * scale;

@@ -203,6 +203,16 @@ export function ClipInputs({ form, linked, assign, onUpload, onImport, waiting, 
       <button type="button" className={`button ${fromUrl ? "primary" : "soft"}`} aria-pressed={fromUrl}
         disabled={!!waiting} onClick={() => assign("sourceMethod", "url")}>YouTube 링크</button>
     </div>
+    <label>실사 화면 맞춤
+      <select value={form.framing || "center"} onChange={event => assign("framing", event.target.value)}>
+        <option value="center">가로폭 채우기 · 가운데 (기본)</option>
+        <option value="top">가로폭 채우기 · 위쪽</option>
+        <option value="bottom">가로폭 채우기 · 아래쪽</option>
+        <option value="contain">선택 영역 전체 보기</option>
+      </select>
+      <small className="muted">{form.framing === "contain" ? "선택한 화면을 모두 표시합니다. 좌우에 여백이 생길 수 있습니다." :
+        "제목과 자막 사이를 가로로 채웁니다. 세로 영상은 선택한 위치를 기준으로 위아래가 잘립니다."}</small>
+    </label>
     {fromUrl && <section className="footage-clip">
       <label>원본 영상 URL<input type="url" placeholder="https://www.youtube.com/shorts/…" value={form.source_url || ""}
         disabled={!!waiting} onChange={(event) => assign("source_url", event.target.value)} /></label>

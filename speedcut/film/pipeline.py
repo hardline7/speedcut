@@ -48,6 +48,7 @@ class Brief(WorkModel):
     narration_text: str = Field(default="", max_length=16000, exclude_if=lambda value: not value)
     find_clips: bool = False
     channel_label: str = Field(default="", max_length=40)
+    framing: footage.Framing = Field(default="center", exclude_if=lambda value: value == "center")
     duration_mode: Literal["source", "edited"] | None = None
     audio_mode: AudioMode = "narration"
     manual_edit: bool = False
@@ -487,8 +488,8 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                                        [file_hash(film / "clips" / clip["audio_file"]) for clip, _ in sources
                                         if clip.get("audio_file") and brief.audio_mode == "source"]])
                 reference_layout = ((findings.get("edit_reference") or {}).get("analysis") or {}).get("layout")
-                if reference_layout:
-                    render_key.append(reference_layout)
+                reference_layout = {**(reference_layout or {}), "framing": brief.framing}
+                render_key.extend([footage.FRAME_VERSION, reference_layout])
                 rendered_files.extend(film / name for name in ("shots.json", "CREDITS", "CREDITS_PUBLIC.md"))
             with manager.step(state, RENDER, data_hash(render_key),
                               rendered_files, force=force_render) as cached:
@@ -566,6 +567,8 @@ def render_timeline(project: Project, expected: str) -> None:
         started = time.monotonic()
         edit = timeline.Edit.model_validate(draft["edit"])
         render_key = ["manual-timeline", expected]
+        if not edit.ranking:
+            render_key.extend([footage.FRAME_VERSION, state.model_extra["film_brief"].get("framing", "center")])
         if edit.ranking:
             render_key.append(ranking.OVERLAY_VERSION)
         manager.begin(state, {"timeline": expected})
@@ -592,10 +595,17 @@ def render_timeline(project: Project, expected: str) -> None:
             raise
 
 
+def _concat_key(state, draft):
+    key = ["concat", timeline.revision(draft)]
+    if not timeline.brief_ranking(state):
+        key.extend([footage.FRAME_VERSION, state.model_extra["film_brief"].get("framing", "center")])
+    return data_hash(key)
+
+
 def _render_concat_initial(project, manager, state, draft, *, force, log):
     from speedcut.film import concat_footage
 
-    key = data_hash(["concat", timeline.revision(draft)])
+    key = _concat_key(state, draft)
     outputs = [project.output / "final.mp4", concat_footage.directory(project) / "current.json"]
     with manager.step(state, RENDER, key, outputs, force=force) as cached:
         if not cached:
@@ -708,7 +718,7 @@ def render_concat(project: Project, expected: str, worker: str, *, source: str |
         state = manager.load()
         log = _log(manager)
         if timeline.eligible(state):
-            key = data_hash(["concat", timeline.revision(timeline.prepare(project, state))])
+            key = _concat_key(state, timeline.prepare(project, state))
         else:
             key = state.steps[RENDER].input_hash
         outputs = [project.output / "final.mp4", concat_footage.directory(project) / "current.json"]

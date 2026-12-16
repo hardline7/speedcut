@@ -154,8 +154,7 @@ def prepare(project, state, draft, staging, *, log=print):
     voice = timeline.read(project.work / "film_voice.json")
     research = timeline.read(project.work / "film_research.json")
     layout = ((research.get("edit_reference") or {}).get("analysis") or {}).get("layout") or {}
-    window = edit.ranking.frame.window if edit.ranking else footage.REFERENCE_WINDOWS.get(
-        layout.get("window"), footage.REFERENCE_WINDOWS["standard"])
+    window = edit.ranking.frame.window if edit.ranking else footage.frame_window(layout, script["hook_title"])
     brief = state.model_extra["film_brief"]
     fps = timeline.FPS
     length = timeline.duration(edit)
@@ -180,9 +179,11 @@ def prepare(project, state, draft, staging, *, log=print):
         if not info:
             raise ProjectError("원본 영상에서 영상 트랙을 찾을 수 없습니다.")
         source = _asset(path, files / (file_hash(path)[:16] + path.suffix))
-        crop = {key: clip.get(key, 0) / 100 for key in ("top", "right", "bottom", "left")}
+        width, height = footage.display_size(info)
+        framing = "contain" if edit.ranking else brief.get("framing", "center")
+        crop = {key: value / 100 for key, value in footage.frame_crop(clip, width, height, window, framing).items()}
         add("video", source, row.start / fps, min(row.end / fps, clip["duration"]), position / fps,
-            0, **_picture(info["width"], info["height"], (footage.WIDTH, footage.HEIGHT), window, crop))
+            0, **_picture(width, height, (footage.WIDTH, footage.HEIGHT), window, crop))
         if clip.get("audio_file"):
             audio = film / "clips" / clip["audio_file"]
             audio_name = _asset(audio, files / (file_hash(audio)[:16] + audio.suffix))

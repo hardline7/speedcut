@@ -80,7 +80,8 @@ function Preview({ doc, edit, position, playing, setPlaying, seek, jump }) {
         {style ? <RankStageTitle headline={edit.ranking.headline} frame={style} /> :
           <><span className="timeline-stage-mark" />
             <div className="timeline-stage-title">{doc.hook.map((text, index) => <b key={index}>{text}</b>)}</div></>}
-        {asset && <video ref={video} src={asset.url} style={videoBox(window, picture?.asset === asset.url ? picture : null, rankItem?.crop || asset.crop)}
+        {asset && <video ref={video} src={asset.url} style={videoBox(window, picture?.asset === asset.url ? picture : null, rankItem?.crop || asset.crop,
+          style || asset.motion ? "contain" : doc.framing)}
           playsInline preload="auto"
           muted={doc.audioMode !== "source" || Boolean(asset.sound)}
           onLoadedMetadata={(event) => {

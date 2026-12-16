@@ -139,7 +139,7 @@ def compose(folder, script, take, clips, layout, agent, log, *, style="auto"):
     folder.mkdir(parents=True, exist_ok=True)
     directions = _directions(folder, lines, clips, agent, log)
     pool = {c["id"]: c.copy() for c in clips}
-    height = footage.REFERENCE_WINDOWS.get(layout.get("window"), footage.REFERENCE_WINDOWS["standard"])[1]
+    height = footage.frame_window(layout, script.get("hook_title", []))[1]
     director = illustration.Director(folder, agent, style, script.get("title", ""),
                                      [line["narration"] for line in lines], (footage.WIDTH, height), log)
     result = []

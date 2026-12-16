@@ -305,7 +305,7 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
         setWaiting(""); return;
       }
       if (film && !filmOptions.options) { setError("제작 옵션을 불러오는 중입니다. 잠시 뒤 다시 눌러 주세요."); setWaiting(""); return; }
-      const { narration_text, clips, find_clips, rights_confirmed, link_clip, link_rights, sourceMethod, source_url, audio_mode, duration_mode, manual_edit,
+      const { narration_text, framing, clips, find_clips, rights_confirmed, link_clip, link_rights, sourceMethod, source_url, audio_mode, duration_mode, manual_edit,
         criterion, rankCount: chosenCount, rankHeadline, rankFrame, rankClips, rankLabels, rankRightsConfirmed, ...base } = form;
       const headlines = rankHeadline.map((line) => line.trim());
       const clipRows = linked ? [{
@@ -317,6 +317,7 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
           ...(ranking ? { ranking: { criterion: criterion.trim(), frame: rankFrame,
             headline: headlines.some(Boolean) ? headlines : null }, link: undefined, autopilot: true } : {}),
           ...(scripted ? { narration_text } : {}),
+          ...(footage && !ranking ? { framing: framing || "center" } : {}),
           ...(footage ? { clips: clipRows, linked_dub: !!linked, find_clips: !sourceDuration && find_clips,
             duration_mode: sourceDuration ? "source" : "edited", audio_mode: audioMode, manual_edit: ranking || (sourceDuration && !!manual_edit),
             ...(linked ? { source_url: linked.requestUrl } : {}),

@@ -1,6 +1,7 @@
 """Import an archived SpeedCut Concat timeline into a separate OpenFilm workspace."""
 
 from html import escape
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import math
 import re
@@ -8,14 +9,81 @@ import shutil
 
 from PIL import Image, ImageDraw, ImageFont
 
-from speedcut.film import concat_native, timeline
-from speedcut.project import FONTS, ProjectError
-from speedcut.media import ffmpeg, probe
+from speedcut.film import concat_native, footage, timeline
+from speedcut.project import FONTS, ProjectError, atomic_text
+from speedcut.media import VIDEO_CODEC, ffmpeg, probe
 from speedcut.subs import timecode
 
 TICKS = 705_600_000
 LABELS = {"narration": "내레이션", "music": "BGM", "effects": "효과음", "title": "제목",
           "ending": "마무리", "video": "영상", "captions": "자막", "source": "원본 소리"}
+
+
+def browser_copy(source: Path, target: Path) -> Path:
+    """Produce a self-contained browser asset, baking camera orientation into the pixels."""
+    with TemporaryDirectory(dir=target.parent) as tmp:
+        output = Path(tmp) / "browser.mp4"
+        ffmpeg("-protocol_whitelist", "file,pipe", "-format_whitelist", "mov", "-i", source,
+               "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+               "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1", *VIDEO_CODEC,
+               "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-movflags", "+faststart", output)
+        output.replace(target)
+    return target
+
+
+def upgrade_footage(folder, project, state):
+    """Retain saved cuts and user transforms. Only replace the old generated fit."""
+    marker = folder.parent / "framing-version"
+    if marker.exists():
+        return
+    film = folder / "film.html"
+    html = film.read_text(encoding="utf-8")
+    assets = folder / "assets"
+    clips = timeline.assets(state)
+    plan = project.work / "film_script.json"
+    hook = timeline.read(plan).get("hook_title", []) if plan.is_file() else []
+    found = project.work / "film_research.json"
+    research = timeline.read(found) if found.is_file() else {}
+    layout = ((research.get("edit_reference") or {}).get("analysis") or {}).get("layout") or {}
+    window = footage.frame_window(layout, hook)
+    old_window = footage.REFERENCE_WINDOWS.get(layout.get("window"), footage.REFERENCE_WINDOWS["standard"])
+    framing = (state.model_extra.get("film_brief") or {}).get("framing", "center")
+    replacements = {}
+
+    def update(match):
+        tag, file = match.group(), match[1]
+        if file not in replacements:
+            path = assets / file
+            if path.is_symlink() or not path.is_file() or assets.is_symlink():
+                return tag
+            clip = clips.get(path.stem)
+            style = None
+            if clip:
+                stream = next(s for s in probe(path)["streams"] if s["codec_type"] == "video")
+                old = timeline.picture_box(clip, stream["width"], stream["height"], old_window)
+                w, h = footage.display_size(stream)
+                crop = footage.frame_crop(clip, w, h, window, framing)
+                style = (timeline.picture_style(old), timeline.picture_style(timeline.picture_box(crop, w, h, window)))
+            if path.suffix.lower() == ".mov":
+                path = browser_copy(path, assets / f"{path.stem}-browser.mp4")
+            replacements[file] = (path.name, style)
+        name, style = replacements[file]
+        if style:
+            tag = tag.replace(*style)
+        return tag.replace(f"assets/{file}", f"assets/{name}")
+
+    changed = re.sub(r'<video\b[^>]*?\bsrc="assets/([\w.-]+\.(?:mov|mp4|webm))(?=[#"])[^>]*>', update, html, flags=re.I | re.ASCII)
+    if changed != html:
+        atomic_text(folder.parent / "before-framing.html", html)
+        atomic_text(film, changed)
+    captions = folder / "captions.vtt"
+    if captions.is_file() and not captions.is_symlink():
+        text = captions.read_text(encoding="utf-8")
+        if text.startswith("WEBVTT\n\n") and "\nSTYLE\n" not in text and "line:82% position:50%" in text:
+            atomic_text(folder.parent / "before-framing.vtt", text)
+            text = text.replace("WEBVTT\n\n", f"WEBVTT\n\n{timeline.VTT_STYLE}\n\n", 1)
+            atomic_text(captions, text.replace("line:82% position:50%\n", timeline.VTT_POSITION + "\n"))
+    atomic_text(marker, footage.FRAME_VERSION)
 
 
 def _title(target, title, picture, w, h):
@@ -74,7 +142,7 @@ def convert(root: Path, out: Path, name: str):
         else:
             media = doc["media"][content["media"]["media"]]
             path = media["path"]
-            if not re.fullmatch(r"assets/[\w.-]+\.(mp4|webm|wav|m4a|png)", path, re.ASCII):
+            if not re.fullmatch(r"assets/[\w.-]+\.(mp4|mov|webm|wav|m4a|png)", path, re.ASCII | re.I):
                 raise ProjectError("OpenFilm으로 열 수 없는 Concat 미디어가 있습니다.")
             original = source / path
             if not original.is_file() or not original.resolve().is_relative_to((source / "assets").resolve()):
@@ -83,16 +151,25 @@ def convert(root: Path, out: Path, name: str):
             if path not in imported:
                 prefix = {"narration":"voice", "effects":"sfx", "music":"bgm"}.get(role, "clip")
                 file = "bgm.m4a" if role == "music" and original.suffix == ".m4a" and not (assets / "bgm.m4a").exists() else f"{prefix}-{index}{original.suffix}"
-                shutil.copyfile(original, assets / file)
+                if original.suffix.lower() == ".mov":
+                    file = browser_copy(original, assets / f"{prefix}-{index}.mp4").name
+                else:
+                    shutil.copyfile(original, assets / file)
                 imported[path] = file
             file = imported[path]
             if tag == "video":
                 size = media["size"]
-                scale = min(w/size["width"], h/size["height"]) * picture.get("scale", 1)
-                width, height = scale*size["width"], scale*size["height"]
-                x = (w-width)/2 + picture.get("offset_x", 0)*w
-                y = (h-height)/2 + picture.get("offset_y", 0)*h
+                if original.suffix.lower() == ".mov":
+                    size = next(s for s in probe(assets / file)["streams"] if s["codec_type"] == "video")
                 crop = picture.get("crop", {})
+                left, right, top, bottom = (crop.get(k, 0) for k in ("left", "right", "top", "bottom"))
+                cw, ch = size["width"] * (1-left-right), size["height"] * (1-top-bottom)
+                if min(cw, ch) <= 0:
+                    raise ProjectError("Concat 클립의 자르기 영역을 확인해 주세요.")
+                scale = min(w/cw, h/ch) * picture.get("scale", 1)
+                width, height = scale*size["width"], scale*size["height"]
+                x = (w-cw*scale)/2 - width*left + picture.get("offset_x", 0)*w
+                y = (h-ch*scale)/2 - height*top + picture.get("offset_y", 0)*h
                 inset = " ".join(f"{crop.get(edge, 0)*100:.4f}%" for edge in ("top","right","bottom","left"))
                 style = f' style="left:{x:.3f}px;top:{y:.3f}px;width:{width:.3f}px;height:{height:.3f}px;clip-path:inset({inset})"'
         audio = "" if tag == "img" else f' volume="{float(volume):.5f}"'
