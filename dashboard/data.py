@@ -427,7 +427,7 @@ def step_detail(project: Project, step: str, link_base: str) -> dict | None:
         research = json_file(project.root, project.work / "film_research.json", {}) or {}
         if detail["script"] and revision and script_editable(state):
             brief = state.model_extra.get("film_brief", {})
-            detail["script_edit"] = {"revision": revision, "max_lines": len(script.get("lines", [])) + MAX_EDIT_LINES,
+            detail["script_edit"] = {"footage": brief.get("presentation") == "footage", "revision": revision, "max_lines": len(script.get("lines", [])) + MAX_EDIT_LINES,
                                      "can_approve": not pending and state.status == "WAITING_HUMAN_REVIEW" and state.current_step == step,
                                      "staged": bool(pending) or script_needs_staging(state),
                                      "applying": bool(pending.get("applying")),

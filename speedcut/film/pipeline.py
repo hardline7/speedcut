@@ -15,6 +15,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from speedcut import agents, filelock, notify, reasoning
+from speedcut.film import script_footage
 from speedcut.film.options import WorkModel
 from speedcut.core.state_manager import StateManager
 from speedcut.film import bgm, direct, footage, lemo, music, ranking, research, script as writer, script_scenes, timeline, voice as narrator
@@ -44,6 +45,7 @@ class Brief(WorkModel):
     autopilot: bool = True   # False면 자료 조사·대본·음성마다 멈추고 사용자 확인을 받습니다.
     format: str = Field(default="explainer", pattern=r"^(explainer|news)$")   # news: 토막 뉴스
     presentation: str = Field(default="animation", pattern=r"^(animation|footage)$")
+    narration_text: str = Field(default="", max_length=16000, exclude_if=lambda value: not value)
     find_clips: bool = False
     channel_label: str = Field(default="", max_length=40)
     duration_mode: Literal["source", "edited"] | None = None
@@ -86,6 +88,10 @@ class ScriptEdit(BaseModel):
 
 
 def check_brief(brief: Brief) -> Brief:
+    if brief.narration_text:
+        if brief.presentation != "footage" or brief.ranking:
+            raise ProjectError("내 대본은 실사 클립 쇼츠에서 사용할 수 있습니다.")
+        script_footage.author_script(brief)
     if brief.ranking and (brief.presentation != "footage" or brief.duration_mode != "source" or not brief.manual_edit):
         raise ProjectError("순위 쇼츠는 원본 클립과 수동 편집 타임라인으로 만듭니다.")
     if brief.link:
@@ -110,7 +116,7 @@ def initialize(project: Project, brief: Brief, clips=()) -> None:
                           or any(not row.get("credit") for _, row in clips)):
         raise ProjectError(f"순위 쇼츠는 출처를 적은 영상 파일 {ranking.MIN_ITEMS}~{ranking.MAX_ITEMS}개가 필요합니다.")
     if brief.duration_mode == "source":
-        footage.source_timeline([row for _, row in clips])
+        footage.source_timeline([row for _, row in clips], trim_to_speech=bool(brief.narration_text))
     if brief.manual_edit and brief.duration_mode != "source":
         raise ProjectError("수동 편집은 원본 구간을 기준으로 하는 실사 클립 쇼츠에서 사용할 수 있습니다.")
     if brief.audio_mode != "narration" and brief.duration_mode != "source":
@@ -260,7 +266,7 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                 if not cached:
                     try:
                         options = {"analyze_reference": False} if any(clip.get("linked_source") for clip in uploads) else {}
-                        if brief.ranking:
+                        if brief.ranking or (brief.narration_text and not brief.link):
                             data = {"topic": brief.topic, "link": None, "sources": [], "video_analysis": None}
                         elif article:
                             data = research.from_article(brief.topic, _read(article), log=log)
@@ -301,7 +307,8 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
             clip_ids = _extra(state, "film_clip_choices", None)
             if live_action and clip_ids is not None:
                 findings["clips"] = [clip for clip in findings.get("clips", []) if clip["id"] in clip_ids]
-            sources = footage.source_timeline(findings["clips"]) if locked_duration else []
+            sources = footage.source_timeline(findings["clips"], trim_to_speech=bool(brief.narration_text)
+                                              and brief.audio_mode == "narration") if locked_duration else []
             timeline_frames = sum(frames for _, frames in sources)
             plan_brief = brief.model_dump()
             if locked_duration:
@@ -309,6 +316,8 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                                   seconds=max(1, round(timeline_frames / footage.FPS)), seconds_auto=False)
             plan = project.work / "film_script.json"
             script_key = [file_hash(found), brief.style, brief.aspect, "auto" if brief.seconds_auto else brief.seconds]
+            if brief.narration_text:
+                script_key.append(data_hash(brief.narration_text))
             script_options = (["news"] if brief.format == "news" else []) + effort_key
             if live_action:
                 script_options.append(clip_ids)
@@ -324,10 +333,19 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                 old_input = state.steps[SCRIPT].input_hash
                 if any(script_fingerprint(model) == old_input for model in agents.AGENTS):
                     script_input = old_input
+            # Preserve the latest saved manuscript across research retries and clip selection changes.
+            manuscript = None
+            if live_action and not brief.ranking and brief.audio_mode == "narration":
+                if plan.is_file() and SCRIPT in state.steps and state.steps[SCRIPT].artifacts.get(SCRIPT_FILE) == file_hash(plan):
+                    saved_plan = _read(plan)
+                    if saved_plan.get("timing") == "narration":
+                        manuscript = saved_plan
+                if manuscript is None and brief.narration_text:
+                    manuscript = script_footage.author_script(brief)
             with manager.step(state, SCRIPT, script_input, [plan], force=redo == SCRIPT and not script_refresh) as cached:
                 if not cached:
                     previous = _read(plan) if plan.is_file() and requests.get(SCRIPT) else None
-                    result = (ranking.propose(brief, findings["clips"], log=log, request=requests.get(SCRIPT))
+                    result = manuscript or (ranking.propose(brief, findings["clips"], log=log, request=requests.get(SCRIPT))
                               if brief.ranking else writer.write(plan_brief, findings, styles, agent, log=log,
                                                                  request=requests.get(SCRIPT), previous=previous))
                     atomic_text(plan, json_text(result))
@@ -335,6 +353,10 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                 notify.film_waiting(project.root.name, brief.title, REVIEW[SCRIPT])
                 return
             script = _read(plan)
+            scripted = live_action and not brief.ranking and brief.audio_mode == "narration" and script.get("timing") == "narration"
+            if not scripted and _extra(state, "film_script_clips", None):
+                setattr(state, "film_script_clips", None)
+                manager.save(state)
             if not locked_duration and brief.seconds_auto and isinstance(script.get("seconds"), int) and script["seconds"] != brief.seconds:
                 brief.seconds = script["seconds"]   # AI가 정한 길이를 뒤 단계(렌더·화면 표시)에서 씁니다
                 setattr(state, "film_brief", brief.model_dump())
@@ -362,7 +384,9 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                         if redo != VOICE:
                             narrator.remember_worker_take(spoken, brief.voice)
                         voice = narrator.synthesize({**script, "format": brief.format}, spoken, brief.voice, log=log)
-                        if locked_duration:
+                        if scripted:
+                            voice["cues"] = footage.narration_cues(script, voice, script_footage.speech_frames(script, voice))
+                        elif locked_duration:
                             voice["cues"] = footage.narration_cues(script, voice, timeline_frames)
                     else:
                         log("내레이션을 만들지 않습니다.")
@@ -372,6 +396,17 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
                 notify.film_waiting(project.root.name, brief.title, REVIEW[VOICE])
                 return
             voice = _read(take)
+            if scripted:
+                timeline_frames = script_footage.speech_frames(script, voice)
+                log(f"내 대본 {len(script['lines'])}줄 · 내레이션 기준 {timeline_frames / footage.FPS:.2f}초")
+                layout = ((findings.get("edit_reference") or {}).get("analysis") or {}).get("layout") or {}
+                shots = script_footage.compose(film / "clips", script, voice, findings.get("clips", []), layout, agent, log)
+                sources = footage.source_timeline(shots)
+                if sum(size for _, size in sources) != timeline_frames:
+                    raise ProjectError("대본과 화면 길이가 일치하지 않습니다.")
+                setattr(state, "film_script_clips", shots)
+                manager.save(state)
+                locked_duration = True
             if locked_duration and (brief.manual_edit or native_concat):
                 path = timeline.directory(project) / "draft.json"
                 if not path.is_file() or timeline.read(path)["base"] != timeline.base_revision(state):
@@ -424,6 +459,8 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
             clips = findings.get("clips", []) if live_action else []
             rendered_files = [final]
             if live_action:
+                if scripted:
+                    render_key.append(shots)
                 render_key.extend([clips, brief.channel_label, [file_hash(film / "clips" / clip["file"]) for clip in uploads]])
                 if locked_duration:
                     render_key.extend(["source-timeline", timeline_frames, brief.audio_mode,
@@ -919,7 +956,7 @@ def _remember_script_voice(project: Project, state, script: dict, revision: str,
             choices = _extra(state, "film_clip_choices", None)
             if choices is not None:
                 clips = [clip for clip in clips if clip["id"] in choices]
-            frames = sum(length for _, length in footage.source_timeline(clips))
+            frames = sum(length for _, length in footage.source_timeline(clips, trim_to_speech=bool(brief.narration_text)))
         if checkpoint.input_hash == _voice_key(revision, brief, frames) and checkpoint.artifacts.get("work/film_voice.json") == file_hash(take):
             narrator.remember({**script, "format": brief.format}, folder, brief.voice, _read(take))
     except (OSError, KeyError, ValueError, ProjectError):
@@ -982,9 +1019,14 @@ def _edit_script_payload(project, state, original, edit, closing=None):
             line["tts"] = narrator.decimal_pronunciation(line["narration"])
             lines.append(line)
         writer.check_closing(lines)
+    if brief.presentation == "footage" and not brief.ranking and brief.audio_mode == "narration":
+        def spoken(rows):
+            return [(r["narration"], r.get("tts") or r["narration"]) for r in rows]
+        if spoken(lines) != spoken(original["lines"]):
+            script["timing"] = "narration"
     script.update(title=" ".join(edit.title.split()), hook_title=edit.hook_title, logline=edit.logline, lines=lines)
     script.pop("ending_line_id", None)
-    if brief.audio_mode == "narration" and not edit.edit_ending and ending not in positions:
+    if brief.audio_mode == "narration" and not edit.edit_ending and ending not in positions and (ending or not script.get("timing")):
         if ending in saved_lines:
             positions[ending] = len(lines) + 1
             lines.append({**saved_lines[ending], "id": positions[ending]})
@@ -1065,7 +1107,8 @@ def approve(project: Project, clip_ids: list[str] | None = None, *, script_revis
             if any(row.get("linked_source") and row["id"] not in clip_ids for row in assets):
                 raise ProjectError("영역을 지정한 원본 영상은 쇼츠에 포함해야 합니다.")
             if _extra(state, "film_brief", {}).get("duration_mode") == "source":
-                footage.source_timeline([row for row in assets if row["id"] in clip_ids])
+                footage.source_timeline([row for row in assets if row["id"] in clip_ids],
+                                        trim_to_speech=bool(_extra(state, "film_brief", {}).get("narration_text")))
             setattr(state, "film_clip_choices", list(dict.fromkeys(clip_ids)))
         approved = dict(_extra(state, "film_approved", {}))
         approved[step] = state.steps[step].input_hash

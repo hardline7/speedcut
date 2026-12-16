@@ -241,7 +241,7 @@ export function ClipInputs({ form, linked, assign, onUpload, onImport, waiting, 
     </section>)}
     <small className="muted">시간은 쓸 구간입니다. 위·아래 비율을 입력하면 원본의 제목 띠나 검은 여백을 잘라냅니다.</small>
     {form.clips.length > 0 && <ClipRights checked={form.rights_confirmed} onChange={(value) => assign("rights_confirmed", value)} />}
-    {(form.duration_mode === "edited" || !form.clips.length) && <label className="footage-checkbox"><input type="checkbox" checked={form.find_clips}
+    {((form.duration_mode === "edited" && !form.narration_text?.trim()) || !form.clips.length) && <label className="footage-checkbox"><input type="checkbox" checked={form.find_clips}
       onChange={(event) => assign("find_clips", event.target.checked)} />
       위키미디어에서 관련 클립도 찾기</label>}
     </>}

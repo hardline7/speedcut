@@ -60,7 +60,7 @@ export function useFilmOptions(enabled = true) {
 
 const mark = (on) => on ? " (기본)" : "";
 
-export function FilmOptions({ film, footage = false, batch = false, sourceDuration = false, narration = true, ranking = false, children }) {
+export function FilmOptions({ film, footage = false, batch = false, scripted = false, sourceDuration = false, narration = true, ranking = false, children }) {
   const personal = usePersonalAI();
   const { catalog, options, defaults, lengths, change, error, voiceId } = film;
   const [samples, setSamples] = useState(false);
@@ -109,7 +109,7 @@ export function FilmOptions({ film, footage = false, batch = false, sourceDurati
     </select></label>
     {options.reasoning_effort !== "auto" && <small className="wide muted">높은 강도는 시간과 사용량이 늘 수 있습니다. 지원 범위는 모델마다 다릅니다.</small>}
     {options.reasoning_effort !== "auto" && personal(options.agent) && <small className="wide muted">내 PC에서 추론 모드를 쓰려면 최신 AI 연결 앱이 필요합니다.</small>}
-    {!ranking && <small className="wide muted">자료 조사와 {narration ? "대본 작성" : "화면 제목 작성"}은 {options.agent === "codex" ? "Codex" : "Claude"}가 맡습니다.</small>}
+    {!scripted && !ranking && <small className="wide muted">자료 조사와 {narration ? "대본 작성" : "화면 제목 작성"}은 {options.agent === "codex" ? "Codex" : "Claude"}가 맡습니다.</small>}
     {!footage && <div className="wide film-options-style">
       <label>스타일<select value={options.style} onChange={(e) => change("style", e.target.value)}>
         <option value="auto">AI 추천{mark(defaults?.style === "auto")}</option>
@@ -129,7 +129,7 @@ export function FilmOptions({ film, footage = false, batch = false, sourceDurati
       <input required type="number" min="4" step="1" value={film.minutes} onChange={(e) => film.setMinutes(e.target.value)} />
       <small className="muted">4분부터 원하는 분량을 입력하세요. 실제 길이는 내레이션 속도에 따라 달라집니다. 길수록 제작 시간과 AI 사용량이 늘어납니다.</small>
     </label>}
-    {!sourceDuration && !film.longform && <label>길이<select value={options.seconds} onChange={(e) => change("seconds", e.target.value === "auto" ? "auto" : Number(e.target.value))}>
+    {!scripted && !sourceDuration && !film.longform && <label>길이<select value={options.seconds} onChange={(e) => change("seconds", e.target.value === "auto" ? "auto" : Number(e.target.value))}>
       <option value="auto">AI 판단{batch ? " (아이템마다)" : " (자료 분량에 맞춤)"}{mark(defaults?.seconds === "auto")}</option>
       {lengths.filter((value) => !footage || value <= 180).map((value) => <option key={value} value={value}>{value > 180 ? value / 60 + "분" : value + "초"}{mark(defaults?.seconds === value)}</option>)}</select></label>}
     {narration && <>

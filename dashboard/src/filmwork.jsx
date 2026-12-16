@@ -126,7 +126,7 @@ function Sources({ research }) {
   </div>;
 }
 
-function Brief({ brief, live, clips = [], choices }) {
+function Brief({ brief, live, clips = [], choices, scripted, shots }) {
   if (!brief) return null;
   const style = brief.style === "auto" ? (live?.styles?.[0] ? `${live.styles[0]} (AI 추천)` : "AI 추천") : brief.style;
   return <dl className="fw-brief">
@@ -139,7 +139,9 @@ function Brief({ brief, live, clips = [], choices }) {
     <dt>{brief.presentation === "footage" ? "오디오" : "목소리"}</dt>
     <dd>{["source", "music"].includes(brief.audio_mode) ? FOOTAGE_AUDIO[brief.audio_mode] : live?.voice_label || brief.voice}</dd>
     <dt>작업 모델</dt><dd>{brief.agent === "codex" ? "Codex" : "Claude"}</dd>
-    <dt>화면</dt><dd>{brief.aspect === "9:16" ? "세로 9:16" : "가로 16:9"} · {brief.duration_mode === "source" ?
+    <dt>화면</dt><dd>{brief.aspect === "9:16" ? "세로 9:16" : "가로 16:9"} · {scripted ?
+      (shots?.length ? `내레이션 기준 ${shots.reduce((s, c) => s + c.end - c.start, 0).toFixed(2)}초` : "내레이션 길이에 맞춤")
+      : brief.duration_mode === "source" ?
       `원본 구간 ${(clips.filter((clip) => !choices || choices.includes(clip.id))
         .reduce((frames, clip) => frames + Math.round((clip.end - clip.start) * 30), 0) / 30).toFixed(2)}초` : `${brief.seconds}초`}
       {brief.format === "news" ? " · 토막 뉴스" : ""}</dd>
@@ -221,7 +223,7 @@ export function FilmWorkspace({ project, view, assets, now, openStep, open, fold
           {tab === "script" && <ScriptView script={script} voice={voice} />}
           {tab === "sources" && <Sources research={research} />}
           {tab === "brief" && <Brief brief={project.manifest.film_brief} live={project.film_live} clips={project.manifest.film_clips}
-            choices={project.manifest.film_clip_choices} />}
+            choices={project.manifest.film_clip_choices} scripted={script?.timing === "narration"} shots={project.manifest.film_script_clips} />}
         </div>
       </section>
       <div className="fw-side">

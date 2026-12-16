@@ -85,7 +85,7 @@ function FilmActions({ project, busy, openStep, openRevise, openRedo, openTimeli
   const rendered = project.manifest.steps?.film_render?.status === "DONE";
   const chooseClips = project.presentation === "footage" && project.step === "film_research";
   const brief = project.manifest.film_brief || {};
-  const supportsTimeline = project.presentation === "footage" && (brief.duration_mode === "source" ||
+  const supportsTimeline = project.presentation === "footage" && (project.manifest.film_script_clips?.length || brief.duration_mode === "source" ||
     project.manifest.film_clips?.some((clip) => clip.linked_source));
   const timelineReady = supportsTimeline && !waiting && project.manifest.steps?.film_voice?.status === "DONE";
   const native = brief.concat_editable && rendered;

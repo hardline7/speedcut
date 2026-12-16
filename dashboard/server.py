@@ -74,6 +74,7 @@ class NewProject(WorkModel):
     face: str | None = None
     audio: str | None = None
     script: str | None = None
+    narration_text: str = Field(default="", max_length=16000)
     hint: str | None = Field(default=None, max_length=500)
     model: Literal["large-v3", "small"] = "large-v3"
     topic: str | None = Field(default=None, max_length=500)
@@ -635,6 +636,9 @@ def create_app(home: Path | None = None) -> FastAPI:
         target = data.project_at(base, body.id, must_exist=False)
         if (target.root / "project.json").exists():
             raise HTTPException(409, "이미 같은 이름의 프로젝트가 있습니다.")
+        narration_text = body.narration_text.strip()
+        if narration_text and not (body.mode == "shorts" and body.shorts_workflow == "footage"):
+            raise HTTPException(422, "내 대본 입력은 실사 클립 쇼츠에서 사용해 주세요.")
         rank_mode = body.mode == "shorts" and body.shorts_workflow == "ranking"
         use_footage = body.mode == "shorts" and body.shorts_workflow in {"footage", "ranking"}
         if rank_mode:
@@ -655,6 +659,10 @@ def create_app(home: Path | None = None) -> FastAPI:
             from speedcut.film import research
 
             link, topic, title = (body.link or "").strip(), (body.topic or "").strip(), (body.title or "").strip()
+            if narration_text:
+                first = narration_text.splitlines()[0].strip()
+                topic = topic or (first if len(first) >= 2 else "내 대본")[:500]
+                title = title or topic[:60]
             source_url = (body.source_url or "").strip()
             edit_reference = link if source_url else ""
             if not topic and not link and not source_url and not (use_footage and body.clips):
@@ -727,11 +735,11 @@ def create_app(home: Path | None = None) -> FastAPI:
             duration_mode = body.duration_mode if use_footage else None
             audio_mode = "narration"
             if use_footage:
-                if rank_mode or body.linked_dub:
+                if rank_mode or body.linked_dub or (narration_text and clips):
                     duration_mode = "source"
                 elif duration_mode is None and clips:
                     duration_mode = "edited" if body.find_clips and body.audio_mode in {None, "narration"} else "source"
-                audio_mode = body.audio_mode or ("source" if duration_mode == "source" else "narration")
+                audio_mode = "narration" if narration_text else body.audio_mode or ("source" if duration_mode == "source" else "narration")
             if use_footage:
                 from speedcut.film import youtube
 
@@ -744,7 +752,7 @@ def create_app(home: Path | None = None) -> FastAPI:
                     if (target.root / "project.json").exists():
                         raise HTTPException(409, "이미 같은 이름의 프로젝트가 있습니다.")
                     pipeline.initialize(target, pipeline.Brief(
-                        title=title or body.id, topic=topic, link=link or None, edit_reference=edit_reference or None,
+                        narration_text=narration_text, title=title or body.id, topic=topic, link=link or None, edit_reference=edit_reference or None,
                         style="auto" if use_footage else body.style, aspect="9:16" if use_footage else body.aspect,
                         seconds=60 if auto_length else body.seconds, seconds_auto=auto_length,
                         voice=voice, autopilot=True if rank_mode else body.autopilot, agent=body.agent,
@@ -810,7 +818,8 @@ def create_app(home: Path | None = None) -> FastAPI:
     @app.get("/api/projects/{id}/film/clips/{clip_id}")
     def film_clip(id: str, clip_id: str):
         item = film_project(id)
-        rows = data.load_state(item).model_extra.get("film_clips") or []
+        extra = data.load_state(item).model_extra
+        rows = [*(extra.get("film_clips") or []), *(extra.get("film_script_clips") or [])]
         row = next((row for row in rows if row["id"] == clip_id), None)
         folder = item.root / "film" / "clips"
         path = data.inside_file(folder, folder / row["file"]) if row else None

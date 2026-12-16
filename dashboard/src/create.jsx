@@ -18,29 +18,39 @@ function filmId(title, now = new Date()) {
 function FilmFields({ form, assign, footage = false, film, sourceDuration, audioMode, children }) {
   const agent = film.options?.agent || "claude";
   const linkedSource = footage && form.sourceMethod === "url";
+  const scripted = footage && !!form.narration_text?.trim();
   const hasSource = footage && (linkedSource || form.clips.length > 0);
   return <div className="create-layout">
     <section className="panel create-panel film-fields" aria-labelledby="create-input-title">
       <h2 id="create-input-title">콘텐츠 입력</h2>
       {footage && children}
+      {footage && <label>내 대본 <small className="muted">(선택 · 한 줄에 한 문장)</small>
+        <textarea rows={6} maxLength={16000} placeholder="읽을 대본을 여기에 붙여 넣으세요. 비워 두면 AI가 작성합니다."
+          value={form.narration_text || ""} onChange={(event) => assign("narration_text", event.target.value)} />
+        <small className="muted">{scripted && `${form.narration_text.split("\n").filter((line) => line.trim()).length}줄 · `}
+          입력한 대본 그대로 읽습니다. 내레이션 길이에 맞춰 클립을 자르고 부족한 구간은 모션 그래픽으로 채웁니다. 최대 180초입니다.</small>
+      </label>}
       <label>{linkedSource ? "편집 참고 영상 (YouTube · 선택)" : "참고 링크 (YouTube · 릴스 · 틱톡)"}
         <input type="url" placeholder="https://www.youtube.com/watch?v=…" value={form.link || ""} onChange={(e) => assign("link", e.target.value)} />
         <small className="muted">{linkedSource ? "별도의 영상에서 화면 구성과 자막, 이야기 전개 방식을 참고합니다." : "링크만 넣어도 됩니다. 영상을 분석해서 주제와 제목을 AI가 정합니다."}</small></label>
-      <label>주제 <small className="muted">{hasSource ? "(선택)" : "(선택 · 링크가 없으면 필수)"}</small>
-        <textarea rows={2} maxLength={500} placeholder={hasSource ? "비워 두면 원본 영상에서 정합니다" : "비워 두면 참고 영상 내용으로 정합니다"} value={form.topic || ""} onChange={(e) => assign("topic", e.target.value)} /></label>
+      <label>주제 <small className="muted">{hasSource || scripted ? "(선택)" : "(선택 · 링크가 없으면 필수)"}</small>
+        <textarea rows={2} maxLength={500} placeholder={scripted ? "비워 두면 대본 첫 줄을 사용합니다" : hasSource ? "비워 두면 원본 영상에서 정합니다" : "비워 두면 참고 영상 내용으로 정합니다"} value={form.topic || ""} onChange={(e) => assign("topic", e.target.value)} /></label>
       <label>프로젝트명 <small className="muted">(선택)</small>
         <input maxLength={150} placeholder={linkedSource ? "비워 두면 원본 영상 제목으로 정합니다" : "비워 두면 참고 영상 제목으로 정합니다"} value={form.title || ""} onChange={(e) => assign("title", e.target.value)} /></label>
     </section>
     <section className="panel create-panel" aria-labelledby="create-options-title">
       <h2 id="create-options-title">제작 옵션</h2>
-      <FilmOptions film={film} footage={footage} sourceDuration={sourceDuration} narration={audioMode === "narration"}>
-        {hasSource && !linkedSource && <label>길이 기준<select value={sourceDuration ? "source" : "edited"}
+      <FilmOptions film={film} footage={footage} scripted={scripted} sourceDuration={sourceDuration} narration={audioMode === "narration"}>
+        {hasSource && !scripted && !linkedSource && <label>길이 기준<select value={sourceDuration ? "source" : "edited"}
           onChange={(event) => assign("duration_mode", event.target.value)}>
           <option value="source">선택한 원본 구간</option><option value="edited">편집 분량에 맞춤</option>
         </select></label>}
-        {sourceDuration && <>
+        {scripted && <small className="wide">내 대본 사용 중 · 새 내레이션 길이에 맞춤</small>}
+        {sourceDuration && !scripted && <>
           <FootageAudioSelect value={audioMode} onChange={(value) => assign("audio_mode", value)} />
-          <small className="muted wide">선택한 원본 구간을 처음부터 끝까지 원래 속도로 재생합니다. 최대 180초까지 만들 수 있습니다.</small>
+          <small className="muted wide">{audioMode === "narration" ? "처음에는 원본 길이에 맞춰 대본을 씁니다. 내레이션을 수정하면 그 길이에 맞춰 화면을 재구성합니다." : "선택한 원본 구간을 처음부터 끝까지 원래 속도로 재생합니다. 최대 180초까지 만들 수 있습니다."}</small>
+        </>}
+        {sourceDuration && <>
           <label className="footage-checkbox wide"><input type="checkbox" checked={!!form.manual_edit}
             onChange={(event) => assign("manual_edit", event.target.checked)} /> 렌더 전에 타임라인 열기</label>
         </>}
@@ -142,8 +152,9 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
   const film = form.mode === "film" || footage || longform;
   const fromUrl = footage && !ranking && form.sourceMethod === "url";
   const linked = fromUrl && form.link_clip?.requestUrl === form.source_url?.trim() ? form.link_clip : null;
-  const sourceDuration = ranking || fromUrl || (footage && form.clips.length > 0 && form.duration_mode !== "edited");
-  const audioMode = sourceDuration ? form.audio_mode || "source" : "narration";
+  const scripted = footage && !ranking && !!form.narration_text?.trim();
+  const sourceDuration = ranking || (scripted && form.clips.length > 0) || fromUrl || (footage && form.clips.length > 0 && form.duration_mode !== "edited");
+  const audioMode = scripted ? "narration" : sourceDuration ? form.audio_mode || "source" : "narration";
   const shared = useFilmOptions(film);
   // 롱폼 기본값이 기획이나 쇼츠의 마지막 설정을 덮어쓰지 않게 합니다.
   const filmOptions = { ...shared, longform, minutes, setMinutes };
@@ -268,11 +279,11 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
         setError("가운데 넣을 YouTube 영상의 주소와 권한을 확인한 뒤, 미리보기에서 화면과 구간을 골라 주세요.");
         setWaiting(""); return;
       }
-      if (film && !fromUrl && !(footage && sourceClips.length) && !(form.link || "").trim() && !(form.topic || "").trim()) { setError("참고 링크나 주제 중 하나는 넣어 주세요."); setWaiting(""); return; }
+      if (film && !scripted && !fromUrl && !(footage && sourceClips.length) && !(form.link || "").trim() && !(form.topic || "").trim()) { setError("참고 링크나 주제 중 하나는 넣어 주세요."); setWaiting(""); return; }
       if (linked && linked.end - linked.start < 2) {
         setError("원본에서 2초 이상의 구간을 골라 주세요."); setWaiting(""); return;
       }
-      if (linked && Math.round((linked.end - linked.start) * 30) > 180 * 30) {
+      if (!scripted && linked && Math.round((linked.end - linked.start) * 30) > 180 * 30) {
         setError("쇼츠에 쓸 원본 구간을 180초 이하로 골라 주세요."); setWaiting(""); return;
       }
       if (footage && !linked && ((!sourceClips.length && !form.find_clips) || (sourceClips.length && !rightsConfirmed))) {
@@ -280,7 +291,7 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
         setWaiting(""); return;
       }
       if (film && !filmOptions.options) { setError("제작 옵션을 불러오는 중입니다. 잠시 뒤 다시 눌러 주세요."); setWaiting(""); return; }
-      const { clips, find_clips, rights_confirmed, link_clip, link_rights, sourceMethod, source_url, audio_mode, duration_mode, manual_edit,
+      const { narration_text, clips, find_clips, rights_confirmed, link_clip, link_rights, sourceMethod, source_url, audio_mode, duration_mode, manual_edit,
         criterion, rankCount: chosenCount, rankHeadline, rankFrame, rankClips, rankLabels, rankRightsConfirmed, ...base } = form;
       const headlines = rankHeadline.map((line) => line.trim());
       const clipRows = linked ? [{
@@ -291,6 +302,7 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
         await onCreate(film ? { ...base, ...(longform ? { mode: "film" } : {}), id: filmId(form.title), ...filmPayload(filmOptions.options, footage),
           ...(ranking ? { ranking: { criterion: criterion.trim(), frame: rankFrame,
             headline: headlines.some(Boolean) ? headlines : null }, link: undefined, autopilot: true } : {}),
+          ...(scripted ? { narration_text } : {}),
           ...(footage ? { clips: clipRows, linked_dub: !!linked, find_clips: !sourceDuration && find_clips,
             duration_mode: sourceDuration ? "source" : "edited", audio_mode: audioMode, manual_edit: ranking || (sourceDuration && !!manual_edit),
             ...(linked ? { source_url: linked.requestUrl } : {}),

@@ -53,8 +53,8 @@ class Bed(Row):
 
 
 class Edit(Row):
-    clips: list[Clip] = Field(min_length=1, max_length=48)
-    captions: list[Caption] = Field(default_factory=list, max_length=60)
+    clips: list[Clip] = Field(min_length=1, max_length=LIMIT // 3)
+    captions: list[Caption] = Field(default_factory=list, max_length=LIMIT // footage.GAP)
     music: Bed = Field(default_factory=Bed)
     narration_muted: bool = False
     ranking: RankingPlan | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -63,7 +63,7 @@ class Edit(Row):
 def eligible(state) -> bool:
     brief = state.model_extra.get("film_brief") or {}
     return brief.get("presentation") == "footage" and (
-        brief.get("duration_mode") == "source" or
+        bool(state.model_extra.get("film_script_clips")) or brief.get("duration_mode") == "source" or
         any(row.get("linked_source") for row in state.model_extra.get("film_clips", []))
     )
 
@@ -81,6 +81,8 @@ def read(path: Path) -> dict:
 
 
 def assets(state) -> dict:
+    if clips := state.model_extra.get("film_script_clips"):
+        return {row["id"]: row for row in clips}
     choices = state.model_extra.get("film_clip_choices")
     return {row["id"]: row for row in state.model_extra.get("film_clips", [])
             if choices is None or row["id"] in choices}

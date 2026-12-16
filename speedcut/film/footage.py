@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from speedcut.film.captions import balanced_lines
 from speedcut.media import ffmpeg, probe, run
-from speedcut.project import FONTS, ProjectError, atomic_text, json_text
+from speedcut.project import FONTS, ProjectError, atomic_text, data_hash, file_hash, json_text
 
 MAX_UPLOADS = 4
 MAX_UPLOAD_BYTES = 180 * 1024 * 1024
@@ -246,14 +246,22 @@ def input_clip(path: Path, trim: ClipTrim, number: int) -> dict:
             "has_audio": any(row["codec_type"] == "audio" for row in meta["streams"])}
 
 
-def source_timeline(clips: list[dict]) -> list[tuple[dict, int]]:
+def source_timeline(clips: list[dict], *, trim_to_speech=False) -> list[tuple[dict, int]]:
     """사용자가 지정한 클립과 구간을 재생 순서 그대로 고정합니다."""
-    sources = [(clip, round((clip["end"] - clip["start"]) * FPS)) for clip in clips if clip["kind"] == "upload"]
+    sources = [(clip, round((clip["end"] - clip["start"]) * FPS)) for clip in clips if clip["kind"] == "upload" or clip.get("script_clip")]
     if not sources:
         raise ProjectError("길이 기준으로 사용할 원본 영상을 추가해 주세요.")
-    if sum(frames for _, frames in sources) > MAX_SHORT_SECONDS * FPS:
+    if not trim_to_speech and sum(frames for _, frames in sources) > MAX_SHORT_SECONDS * FPS:
         raise ProjectError(f"선택한 원본 구간의 합을 {MAX_SHORT_SECONDS}초 이하로 줄여 주세요.")
     return sources
+
+
+LEAD, GAP, TAIL = 9, 5, 12
+
+
+def narration_length(script: dict, voice: dict) -> int:
+    frames = sum(math.ceil(float(voice["durations"][str(line["id"])]) * FPS) for line in script["lines"])
+    return LEAD + frames + GAP * (len(script["lines"]) - 1) + TAIL
 
 
 def narration_cues(script: dict, voice: dict, length: int) -> list[dict]:
@@ -261,8 +269,8 @@ def narration_cues(script: dict, voice: dict, length: int) -> list[dict]:
     if not lines:
         return []
     frames = [math.ceil(float(voice["durations"][str(line["id"])]) * FPS) for line in lines]
-    lead, gap, tail = 9, 5, 12
-    free = length - lead - sum(frames) - gap * (len(lines) - 1) - tail
+    lead, gap = LEAD, GAP
+    free = length - narration_length(script, voice)
     if free < 0:
         raise ProjectError("내레이션이 선택한 원본 구간보다 깁니다. 대본을 줄이거나 사용할 구간을 늘려 주세요.")
     cues = []
@@ -462,16 +470,24 @@ def render_source(film: Path, script: dict, voice: dict, sources: list[tuple[dic
     overlays = cues if captions is None else captions
     slots = {clip["rank"]: "" for clip, _ in sources if "rank" in clip}
     total = sum(frames for _, frames in sources) / FPS
-    log(f"선택한 원본을 원래 속도로 {total:.2f}초 재생합니다.")
+    if script.get("timing") == "narration":
+        log(f"대본에 맞춰 실사와 모션 그래픽을 {total:.2f}초로 조립합니다.")
+    else:
+        log(f"선택한 원본을 원래 속도로 {total:.2f}초 재생합니다.")
     stills = film / "stills"
     stills.mkdir(parents=True, exist_ok=True)
     shots, audio_inputs, audio_graph = [], [], []
+    cache = film / "speech-segments" if script.get("timing") == "narration" and not frame_style else None
+    active, reused = set(), 0
+    if cache:
+        cache.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="assembly-", dir=film) as tmp:
         temp = Path(tmp)
         start = 0
         for clip, frames in sources:
             stop = start + frames
             path = film / "clips" / clip["file"]
+            digest = file_hash(path) if cache else None
             audio_path = film / "clips" / clip["audio_file"] if clip.get("audio_file") else path
             points = sorted({start, stop, *(point for cue in overlays for point in
                             (cue["start_frame"], cue["end_frame"]) if start < point < stop)})
@@ -491,8 +507,22 @@ def render_source(film: Path, script: dict, voice: dict, sources: list[tuple[dic
                 segment = temp / f"{number}.mp4"
                 _frame(script["hook_title"], caption, caption, clip, False, frame, channel_label,
                        window=window, accent=accent, frame_style=frame_style)
-                _segment(frame, segment, right - left, clip, path, offset, window=window, slate=slate,
-                         background=frame_style.background if frame_style else "#101219")
+                cached = None
+                if cache:
+                    key = data_hash(["speech-v1", digest, file_hash(frame), offset, right-left, clip["end"],
+                                     window, [clip.get(k, 0) for k in ("top", "bottom", "left", "right")]])
+                    cached = cache / f"{key}.mp4"
+                    active.add(cached)
+                if cached and cached.is_file():
+                    shutil.copyfile(cached, segment)
+                    reused += 1
+                else:
+                    _segment(frame, segment, right - left, clip, path, offset, window=window, slate=slate,
+                             background=frame_style.background if frame_style else "#101219")
+                    if cached:
+                        part = temp / "cache.mp4"
+                        shutil.copyfile(segment, part)
+                        part.replace(cached)
                 if not shots:
                     picture = temp / "preview.jpg"
                     ffmpeg("-i", segment, "-frames:v", "1", "-vf", "scale=540:-2", picture)
@@ -529,6 +559,11 @@ def render_source(film: Path, script: dict, voice: dict, sources: list[tuple[dic
         ffmpeg("-f", "concat", "-safe", "1", "-i", concat, *audio_inputs, "-map", "0:v", *audio,
                "-c:v", "copy", "-movflags", "+faststart", assembled)
         assembled.replace(film / "final.mp4")
+    if cache:
+        for old in cache.glob("*.mp4"):
+            if old not in active:
+                old.unlink(missing_ok=True)
+        log(f"화면 조립 · {reused}구간 재사용 · {len(shots)-reused}구간 렌더")
     _write_credits(film, [clip for clip, _ in sources], shots)
     return film / "final.mp4"
 
@@ -615,6 +650,8 @@ def _write_credits(film: Path, clips, shots: list[dict]) -> None:
             line = f"{clip['name']} · {clip['author']} · {clip['license']} · {clip['page']} · {clip['license_url']} · 구간 편집·무음"
             credits.append(f"- {line}")
             public.append(f"- {line}")
+        elif clip["kind"] == "motion":
+            credits.append(f"- {clip['name']} · 대본 기반 자체 제작")
         elif clip.get("credit"):
             line = f"원본 {clip['id'].removeprefix('u')} · {clip['credit']} · 구간 및 화면 편집"
             credits.append(f"- {line}")
