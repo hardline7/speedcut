@@ -1,3 +1,4 @@
+import { DubWorkspace } from "./dub";
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, clock, DRAFT_APPROVED, EDIT_STEPS, FILM_REVIEW, FILM_STEPS, FINISHES_ON_DONE, GEN_STEPS, link, mergeReplay, MODES, num, projectLabel, seconds, studioName } from "./model";
@@ -320,7 +321,7 @@ function App() {
   };
   const create = async (form) => {
     const started = await begin("/api/projects", form, { select: true, openCreated: true });
-    if (!["gen", "film"].includes(form.mode) && !(form.mode === "shorts" && ["footage", "ranking"].includes(form.shorts_workflow))) {
+    if (!form.dub && !["gen", "film"].includes(form.mode) && !(form.mode === "shorts" && ["footage", "ranking"].includes(form.shorts_workflow))) {
       pendingRec.current.add(started.project);
     }
   };
@@ -472,6 +473,9 @@ function App() {
        onApproveScript={stageReview && stage === "film_script" ? (revision) => approveStage({ script_revision: revision }) : undefined}
        onApproveClips={stageReview && stage === "film_research" && project.presentation === "footage"
          ? (clips) => approveStage({ clip_ids: clips }) : undefined} /> :
+     project?.manifest?.dub ? <DubWorkspace key={project.id + (project.manifest.dub.revision || "")}
+       project={project} busy={busy} stop={stopWork} retry={() => action(link(id) + "/resume")}
+       submit={body => begin(link(id) + "/dub/render", body)} upload={() => go("upload", id)} /> :
      project && view ? <>
       <div className="project-head">
         <div className="project-title"><div className="project-path">프로젝트 <Icon name="chevron" size={12} /><span>{projectLabel(project)}</span></div><h1>{project.title}</h1></div>

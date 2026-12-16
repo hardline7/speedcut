@@ -1,3 +1,4 @@
+import { DubFields, emptyDub, uploadDub } from "./dub";
 import React, { useEffect, useRef, useState } from "react";
 import { FilmOptions, filmPayload, useFilmOptions } from "./film-options";
 import { CLIP_ACCEPT, ClipInputs, ClipRights, FootageAudioSelect, isYouTubeLink, RankClipSlot } from "./footage";
@@ -146,7 +147,11 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
   const ranking = form.mode === "shorts" && form.shorts_workflow === "ranking";
   const rightsConfirmed = ranking ? form.rankRightsConfirmed : form.rights_confirmed;
   const footage = ranking || (form.mode === "shorts" && form.shorts_workflow === "footage");
-  const [editExisting, setEditExisting] = useState(false);
+  const [editExisting, setEditExisting] = useState(initialWorkflow === "dub");
+  const [folderEdit, setFolderEdit] = useState(initialWorkflow === "dub");
+  const [dubDraft, setDubDraft] = useState(emptyDub);
+  const tokens = useRef(new WeakMap());
+  const dubbed = form.mode === "longform" && editExisting && folderEdit;
   const [minutes, setMinutes] = useState("10");
   const longform = form.mode === "longform" && !editExisting;
   const film = form.mode === "film" || footage || longform;
@@ -264,6 +269,15 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
       event.preventDefault();
       if (busy) return;
       setWaiting("create"); setError("");
+      if (dubbed) {
+        try {
+          const payload = await uploadDub(dubDraft, sendUpload, setWaiting, tokens.current);
+          setWaiting("create");
+          await onCreate({...payload, title: form.title, id: filmId(form.title)});
+        } catch (err) { setError(err.message); }
+        finally { setWaiting(""); }
+        return;
+      }
       if (ranking && sourceClips.length !== rankCount) {
         setError(`1위부터 ${rankCount}위까지 영상을 모두 추가해 주세요.`);
         setWaiting(""); return;
@@ -320,7 +334,7 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
             <b>AI로 만들기</b><small>주제나 링크를 넣으면 장별로 대본을 쓰고 한 편의 가로 영상을 만듭니다.</small></button>
           <button type="button" aria-pressed={editExisting} disabled={busy} className={editExisting ? "selected" : ""}
             onClick={() => setEditExisting(true)}>
-            <b>기존 영상 편집</b><small>녹화한 화면과 음성 파일을 불러와 편집합니다.</small></button>
+            <b>기존 영상 편집</b><small>영상 한 개를 편집하거나 폴더 속 영상을 더빙에 맞춰 연결합니다.</small></button>
         </div>}
         {form.mode === "shorts" && <div className="film-modes shorts-workflows" role="group" aria-label="쇼츠 제작 방식">
           <button type="button" aria-pressed={!footage} disabled={busy} className={!footage ? "selected" : ""} onClick={() => changeWorkflow("edit")}>
@@ -340,7 +354,14 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
         {footage && <ClipInputs form={form} linked={linked} assign={assign} onUpload={uploadClips} onImport={importClip}
           waiting={waiting || (pending ? "create" : "")} importNote={importNote} />}
       </FilmFields>}
-      {!film && <section className="panel create-panel" aria-labelledby="create-media-title">
+      {form.mode === "longform" && editExisting && <div className="film-modes" role="group" aria-label="영상 편집 방식">
+        <button type="button" disabled={busy} aria-pressed={!folderEdit} className={!folderEdit ? "selected" : ""}
+          onClick={() => { setFolderEdit(false); setError(""); }}><b>녹화 영상 한 개</b><small>화면과 얼굴 카메라, 녹음한 음성을 동기화합니다.</small></button>
+        <button type="button" disabled={busy} aria-pressed={folderEdit} className={folderEdit ? "selected" : ""}
+          onClick={() => { setFolderEdit(true); setError(""); }}><b>폴더 영상 + 더빙</b><small>여러 영상을 더빙과 대본에 맞춰 한 편으로 편집합니다.</small></button>
+      </div>}
+      {dubbed && <DubFields draft={dubDraft} update={setDubDraft} busy={busy} title={form.title} setTitle={v => assign("title", v)} error={setError} />}
+      {!film && !dubbed && <section className="panel create-panel" aria-labelledby="create-media-title">
         <h2 id="create-media-title">콘텐츠 입력</h2>
         <div className="form-two"><label>프로젝트 ID<input required placeholder="my-edit" value={form.id} pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,95}" onChange={(event) => assign("id", event.target.value)} /></label>
           <label>제목<input placeholder="작품 이름" value={form.title} onChange={(event) => assign("title", event.target.value)} /></label></div>
@@ -357,6 +378,7 @@ export function CreatePage({ initialMode, initialWorkflow, initialReference, onM
       </section>}
       <footer className="panel create-actions">
         {error && <div className="error-inline" role="alert">{error}</div>}
+        {dubbed && waiting && waiting !== "create" && <span role="status">{waiting}</span>}
         {(waiting === "create" || pending) && <span className="muted" role="status">프로젝트를 준비하고 있습니다.</span>}
         <div className="form-actions">
           <button type="button" className="button soft" onClick={onBack}>취소</button>

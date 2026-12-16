@@ -9,6 +9,11 @@ function note(row, now) {
   const minutes = Math.max(0, Math.round((now - Date.parse(row.updated_at)) / 60000));
   if (row.status === "DONE") return `완성 · ${minutes < 1 ? "방금" : `${minutes}분 전`}`;
   if (row.status === "BLOCKED") return "멈춤 · 확인 필요";
+  if (row.presentation === "dub") {
+    if (row.status === "WAITING_HUMAN_REVIEW") return "가편집 확인 대기";
+    const phase = { film_research: "영상 분석", film_script: "대본 확인", film_voice: "더빙 맞춤", film_render: "영상 합성", film_publish: "결과 저장" };
+    return (phase[row.step] || "준비") + " 중";
+  }
   if (row.status === "WAITING_HUMAN_REVIEW") return `${STEP[row.step] || "결과"} 확인 대기`;
   if (row.status === "WAITING_CLAUDE") return "AI 작성 대기";
   const stages = row.step === "film_render" && row.presentation !== "footage" ? filmStages(row.events, now) : null;

@@ -463,6 +463,8 @@ def _chapter_count(seconds: int) -> int:
 
 
 def is_longform(brief: dict) -> bool:
+    if brief.get("presentation") == "dub":
+        return True
     return (brief.get("presentation") != "footage" and not brief.get("seconds_auto")
             and isinstance(brief.get("seconds"), (int, float)) and brief["seconds"] > 180)
 

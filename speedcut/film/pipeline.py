@@ -204,6 +204,9 @@ def run(project: Project, *, force_render: bool = False, script_refresh: dict | 
         if state.mode != "film":
             raise ProjectError("애니메이션(FILM) 프로젝트가 아닙니다.")
         try:
+            if state.model_extra.get("dub"):
+                from speedcut.film import dub
+                return dub.run(project, manager, state)
             brief = check_brief(Brief.model_validate(state.model_extra.get("film_brief") or {}))
             live_action = brief.presentation == "footage"
             web_evidence = not live_action and _extra(state, "film_web_research", _extra(state, "film_broll_enabled", False))
@@ -835,7 +838,7 @@ def republish(project: Project) -> None:
 
 def script_editable(state) -> bool:
     script = state.steps.get(SCRIPT)
-    return (state.mode == "film" and script is not None and script.status == "DONE"
+    return (state.mode == "film" and not _extra(state, "dub", None) and script is not None and script.status == "DONE"
             and not _extra(state, "film_brief", {}).get("ranking"))
 
 

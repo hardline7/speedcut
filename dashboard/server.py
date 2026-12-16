@@ -35,6 +35,7 @@ from speedcut.core.state_manager import StateManager
 from speedcut.edit import style as edit_style
 from speedcut.film.footage import MAX_UPLOADS, ClipTrim
 from speedcut.film import ideas, script_assistant, site_search
+from speedcut.film import dub as dub_editor
 from speedcut.film.options import WorkModel
 from speedcut.film.pipeline import ScriptEdit, save_script, script_needs_staging, script_pending_path, stage_script
 from speedcut.film.ranking import MAX_ITEMS as MAX_RANK_ITEMS, MIN_ITEMS as MIN_RANK_ITEMS, RankLabel, Setup as RankingSetup
@@ -67,6 +68,7 @@ class UploadedClip(ClipTrim):
 
 
 class NewProject(WorkModel):
+    dub: dub_editor.Inputs | None = None
     id: str = Field(pattern=data.PROJECT_ID.pattern)
     mode: Literal["longform", "shorts", "gen", "film"] = "longform"
     title: str = Field(default="", max_length=150)
@@ -553,6 +555,15 @@ def create_app(home: Path | None = None) -> FastAPI:
         order = {"RUNNING": 0, "WAITING_HUMAN_REVIEW": 1, "WAITING_CLAUDE": 1, "BLOCKED": 2, "DONE": 3}
         return sorted(rows, key=lambda row: (order.get(row["status"], 4), row["updated_at"]))
 
+    @app.get("/api/uploads/dub-space")
+    def dub_space(size: int = Query(ge=0)):
+        import shutil
+
+        # Check the entire batch before transferring the first clip. Keep room for rendering.
+        if size + 512 * 1024**2 > shutil.disk_usage(base).free:
+            raise HTTPException(507, "저장 공간이 부족합니다. 영상 수를 줄이거나 SpeedCut이 설치된 디스크에 공간을 확보해 주세요.")
+        return {"ok": True}
+
     @app.post("/api/uploads", status_code=201)
     async def upload(request: Request, filename: str):
         original = Path(filename).name
@@ -636,6 +647,12 @@ def create_app(home: Path | None = None) -> FastAPI:
         target = data.project_at(base, body.id, must_exist=False)
         if (target.root / "project.json").exists():
             raise HTTPException(409, "이미 같은 이름의 프로젝트가 있습니다.")
+        if body.dub:
+            if body.mode != "longform":
+                raise HTTPException(422, "폴더 영상 더빙은 롱폼에서 사용해 주세요.")
+            with target.locked():
+                cleanup = dub_editor.initialize(target, body, source_arg)
+            return jobs.start(body.id, ["film", "run", str(target.root)], uploads=cleanup)
         narration_text = body.narration_text.strip()
         if narration_text and not (body.mode == "shorts" and body.shorts_workflow == "footage"):
             raise HTTPException(422, "내 대본 입력은 실사 클립 쇼츠에서 사용해 주세요.")
@@ -826,6 +843,15 @@ def create_app(home: Path | None = None) -> FastAPI:
         if path is None:
             raise HTTPException(404, "클립을 찾을 수 없습니다.")
         return FileResponse(path)
+
+    @app.post("/api/projects/{id}/dub/render", status_code=202)
+    def render_dub(id: str, body: dub_editor.Edit):
+        item = film_project(id)
+        if data.is_running(item):
+            raise HTTPException(409, "이 프로젝트의 편집 작업이 진행 중입니다.")
+        with item.locked():
+            dub_editor.save_edit(item, body)
+        return jobs.start(id, ["film", "run", str(item.root)])
 
     @app.post("/api/projects/{id}/film/approve", status_code=202)
     def film_approve(id: str, body: FilmApprove | None = None):
