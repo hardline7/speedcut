@@ -172,9 +172,33 @@ class Studio:
         item, _ = self.active(id)
         with item.locked():
             _, state = self.active(id)
-            draft = concat_footage.current(item) or timeline.prepare(item, state)
+            draft = concat_footage.current(item)
+            finished = data.inside_file(item.root, item.output / "final.mp4")
+            missing_concat = finished and (state.model_extra.get("film_brief") or {}).get("concat_editable")
+            if not draft and not missing_concat and timeline.eligible(state) and not timeline.brief_ranking(state):
+                try:
+                    draft = timeline.prepare(item, state)
+                except (ProjectError, FileNotFoundError):
+                    if not finished:
+                        raise
+            if not draft and not finished:
+                raise HTTPException(409, "완성 영상이 있어야 OpenFilm에서 편집할 수 있습니다.")
+            if finished and openfilm.movie_index(item).is_file():
+                if timeline.read(openfilm.movie_index(item))["latest"] == openfilm.movie_stamp(item):
+                    draft = None
+            if draft is None:
+                openfilm.select_movie(item)
+            else:
+                openfilm.movie_index(item).unlink(missing_ok=True)
             if register or not (openfilm.edit_folder(item) / "film.html").is_file():
-                native = _stage(self, item, state, draft)
+                try:
+                    native = _stage(self, item, state, draft)
+                except (ProjectError, FileNotFoundError):
+                    if not finished or draft is None:
+                        raise
+                    # The manifest may survive cleanup of original media or voice checkpoints.
+                    openfilm.select_movie(item)
+                    native = _stage(self, item, state, None)
                 self.projects[native] = id
         return item
 
@@ -209,7 +233,12 @@ def _stage(studio, item, state, draft):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         with TemporaryDirectory(dir=folder) as work:
             exported = Path(work) / "project"
-            if saved := concat_footage.current(item):
+            if draft is None:
+                openfilm_import.movie(item.output / "final.mp4", exported, state.title_hint or item.root.name)
+                subtitles = data.inside_file(item.root, item.output / "final.srt")
+                if subtitles:
+                    atomic_text(folder / "source.srt", subtitles.read_text(encoding="utf-8-sig", errors="replace"))
+            elif saved := concat_footage.current(item):
                 root = concat_footage.directory(item) / saved["version"]
                 openfilm_import.convert(root, exported, state.title_hint or item.root.name)
             else:
@@ -219,10 +248,11 @@ def _stage(studio, item, state, draft):
                     bundle.extractall(exported)
             exported.replace(project_path)
     native = studio.register(project_path)
-    version = timeline.revision(draft)
+    version = timeline.revision(draft) if draft is not None else openfilm.movie_stamp(item)
     if (folder / "studio.json").is_file():
         version = _config(item)["sourceRevision"]
-    atomic_text(folder / "studio.json", json_text({"native": native, "sourceRevision": version}))
+    atomic_text(folder / "studio.json", json_text({"native": native, "sourceRevision": version,
+        "short": openfilm.is_short(state)}))
     return native
 
 
@@ -273,10 +303,12 @@ def install(app, project, base_home, active, jobs):
     @app.post(api)
     def launch(id: str):
         item, state = active(id)
-        if timeline.brief_ranking(state) and not concat_footage.current(item):
+        ranking = timeline.brief_ranking(state) and not concat_footage.current(item)
+        if ranking and not data.inside_file(item.root, item.output / "final.mp4"):
             return {"editor": "ranking"}
         native = _config(studio.open_project(id))["native"]
-        return {"url": f"/projects/{native}/openfilm-studio/{id}"}
+        source = "movie" if openfilm.is_movie(item) else "concat" if concat_footage.current(item) else "timeline"
+        return {"url": f"/projects/{native}/openfilm-studio/{id}", "source": source, "ranking": ranking}
 
     @app.post(api + "/render", status_code=202)
     def render(id: str):

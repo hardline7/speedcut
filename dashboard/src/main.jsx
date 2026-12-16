@@ -90,7 +90,7 @@ function FilmActions({ project, busy, openStep, openRevise, openRedo, openTimeli
     project.manifest.film_clips?.some((clip) => clip.linked_source));
   const timelineReady = supportsTimeline && !waiting && project.manifest.steps?.film_voice?.status === "DONE";
   const native = brief.concat_editable && rendered;
-  const editButton = (timelineReady || native) && project.status !== "RUNNING" &&
+  const editButton = !project.deliverables?.some(item => item.key === "final") && (timelineReady || native) && project.status !== "RUNNING" &&
     <button className={`button ${project.status === "WAITING_HUMAN_REVIEW" ? "primary" : "soft"}`}
       disabled={busy} onClick={openTimeline}><Icon name="film" size={16} />{native || (!brief.ranking && !brief.concat_editable) ? "OpenFilm 편집" : brief.ranking ? "순위 편집" : "수동 편집"}</button>;
   if (waiting) return <>
@@ -352,6 +352,14 @@ function App() {
   const started = (view?.events || []).findLast((row) => row.status === "RUNNING" && row.step === view?.step)?.at;
   const countSeconds = elapsed(view?.manifest) + (running && started ? Math.max(0, (now - new Date(started).getTime()) / 1000) : 0);
   const controls = project?.deliverables?.filter((item) => item.kind === "video") || [];
+  const hasFinal = controls.some(item => item.key === "final");
+  const editorButtons = <>
+    <button type="button" className="button soft" onClick={() => setDialog("concat")}>
+      <Icon name="film" size={16} />Concat 편집
+    </button>
+    {hasFinal && <button type="button" className="button soft" disabled={busy || !!replay || project.status === "RUNNING"}
+      onClick={() => go("timeline")}><Icon name="film" size={16} />OpenFilm 편집</button>}
+  </>;
   const preferred = controls.find((item) => item.key === "final") || controls.find((item) => item.key === "rough");
   const raw = project?.source ? { key: "source", url: `${link(id)}/media/source`, label: "원본" } : null;
   const media = playerKey === "source" ? raw : controls.find((item) => item.key === playerKey) || preferred || null;
@@ -459,8 +467,7 @@ function App() {
      page === "analytics" ? <AnalyticsPage notify={say} /> :
      page === "timeline" && id ? <TimelineWorkspace key={id} projectId={id} back={() => go("studio")}
         openConcat={() => setDialog("concat")}
-        native={Boolean(project?.manifest?.film_brief?.concat_editable && project?.manifest?.steps?.film_render?.status === "DONE")}
-       preferDraft={Boolean(project?.manifest?.film_brief?.concat_editable && project?.manifest?.steps?.film_render?.status !== "DONE")}
+       preferDraft={Boolean(!hasFinal && project?.manifest?.film_brief?.concat_editable && project?.manifest?.steps?.film_render?.status !== "DONE")}
        startRender={async (path, body) => { await begin(path, body, { message: "타임라인의 최종 렌더를 시작했습니다." }); go("studio"); }} /> :
      page === "upload" ? <UploadPage key={uploadTarget} initialProject={uploadTarget} onOpen={(next) => go("studio", next)} notify={say} /> :
      page === "plan" ? <PlanPage projects={projects} refreshProjects={list} onOpen={(next) => go("studio", next)}
@@ -474,15 +481,13 @@ function App() {
        onApproveClips={stageReview && stage === "film_research" && project.presentation === "footage"
          ? (clips) => approveStage({ clip_ids: clips }) : undefined} /> :
      project?.manifest?.dub ? <DubWorkspace key={project.id + (project.manifest.dub.revision || "")}
-       project={project} busy={busy} stop={stopWork} retry={() => action(link(id) + "/resume")}
+       editorButtons={hasFinal && editorButtons} project={project} busy={busy} stop={stopWork} retry={() => action(link(id) + "/resume")}
        submit={body => begin(link(id) + "/dub/render", body)} upload={() => go("upload", id)} /> :
      project && view ? <>
       <div className="project-head">
         <div className="project-title"><div className="project-path">프로젝트 <Icon name="chevron" size={12} /><span>{projectLabel(project)}</span></div><h1>{project.title}</h1></div>
         <div className="project-actions">
-          <button type="button" className="button soft" onClick={() => setDialog("concat")}>
-            <Icon name="film" size={16} />Concat 편집
-          </button>
+          {editorButtons}
           {(project.status === "RUNNING" || job?.project === id) && <button type="button"
             className="button soft stop-work" disabled={stopping === id} onClick={stopWork}>
             {stopping === id ? "중단 요청 중…" : "작업 중단"}

@@ -735,6 +735,23 @@ def render_openfilm(project: Project, expected: str) -> None:
         state = manager.load()
         from speedcut.film import concat_footage
         native = concat_footage.current(project)
+        checkpoints = ("film_script.json", "film_voice.json", "film_research.json")
+        if openfilm.is_movie(project) or (native and not all((project.work / name).is_file() for name in checkpoints)):
+            # Finished exports can predate the film pipeline and have no script or voice checkpoints.
+            openfilm.require_revision(openfilm.edit_folder(project), expected)
+            log = _log(manager)
+            manager.begin(state, {**(state.run_options or {}), "openfilm": expected})
+            try:
+                openfilm.render(project, expected, log=log)
+                if dub := state.model_extra.get("dub"):
+                    dub["output"] = "final"
+                setattr(state, "film_timeline_rendered", expected)
+                manager.finish(state)
+                log("OpenFilm 최종 렌더 완료 · 이전 영상은 output/prev에 보관했습니다.")
+            except BaseException as error:
+                manager.blocked(state, error)
+                raise
+            return
         if not native and (state.model_extra.get("film_brief") or {}).get("concat_editable"):
             raise ProjectError("먼저 Concat 편집 프로젝트를 완성해 주세요.")
         openfilm.require_revision(openfilm.edit_folder(project), expected)

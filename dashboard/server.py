@@ -826,7 +826,7 @@ def create_app(home: Path | None = None) -> FastAPI:
 
     from dashboard import concat_delivery, concat_editor, timeline as timeline_routes
 
-    studio = timeline_routes.install(app, film_project, jobs, source_arg, base)
+    studio = timeline_routes.install(app, film_project, jobs, source_arg, base, studio_project=project)
     delivery = concat_delivery.Delivery(base, project)
     delivery.install(app)
     concat_editor.install(app, project, jobs, delivery)

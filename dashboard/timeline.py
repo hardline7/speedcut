@@ -35,13 +35,14 @@ class RequestEdit(Version):
     position: int = Field(default=0, ge=0, le=timeline.LIMIT)
 
 
-def install(app, project, jobs, source_arg, home):
+def install(app, project, jobs, source_arg, home, *, studio_project):
     prefix = "/api/projects/{id}/film/timeline"
 
     def active(id: str, *, allow_job=False, studio=False):
-        item = project(id)
+        item = studio_project(id) if studio else project(id)
         state = data.load_state(item)
-        if not timeline.eligible(state) and not (studio and (item.work / "concat" / "current.json").is_file()):
+        finished = studio and data.inside_file(item.root, item.output / "final.mp4") is not None
+        if not timeline.eligible(state) and not finished and not (studio and (item.work / "concat" / "current.json").is_file()):
             raise HTTPException(409, "원본 구간을 기준으로 하는 실사 쇼츠에서 타임라인을 열 수 있습니다.")
         if not allow_job and (state.status == "RUNNING" or id in jobs.active):
             raise HTTPException(409, "현재 작업이 끝난 뒤 타임라인을 편집해 주세요.")
@@ -50,7 +51,7 @@ def install(app, project, jobs, source_arg, home):
         return item, state
 
     from dashboard import openfilm_studio
-    studio = openfilm_studio.install(app, project, home, lambda id: active(id, studio=True), jobs)
+    studio = openfilm_studio.install(app, studio_project, home, lambda id: active(id, studio=True), jobs)
 
     def view(item, state, draft):
         clips = timeline.assets(state)

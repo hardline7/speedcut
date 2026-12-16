@@ -86,7 +86,7 @@ function ScriptView({ script, voice }) {
   const player = useRef(null);
   const [playing, setPlaying] = useState(null);
   useEffect(() => () => player.current?.pause(), []);
-  if (!script) return <p className="fw-empty">대본을 쓰는 중이거나 아직 대본 단계 전입니다.</p>;
+  if (!Array.isArray(script?.lines)) return <p className="fw-empty">대본을 쓰는 중이거나 아직 대본 단계 전입니다.</p>;
   const audio = Object.fromEntries((voice?.lines || []).map((row) => [row.id, row]));
   const play = (row) => {
     player.current?.pause();

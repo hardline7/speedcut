@@ -2,6 +2,7 @@
 
 from html import escape
 from pathlib import Path
+import math
 import re
 import shutil
 
@@ -9,6 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from speedcut.film import concat_native, timeline
 from speedcut.project import FONTS, ProjectError
+from speedcut.media import ffmpeg, probe
 from speedcut.subs import timecode
 
 TICKS = 705_600_000
@@ -107,3 +109,29 @@ def convert(root: Path, out: Path, name: str):
             flags = "".join(f" {k}" for k in ("muted","hidden") if lanes[key].get(k))
             parts.append(f'<section title="{label}"{flags}>{"".join(tracks[key])}</section>')
     (out/"film.html").write_text("\n".join(parts+["</body></html>"]), encoding="utf-8")
+
+
+def movie(source: Path, out: Path, name: str):
+    """Snapshot a finished export with separate picture and mixed sound, without duplicating burnt-in titles."""
+    data = probe(source)
+    video = next((s for s in data["streams"] if s["codec_type"] == "video"), None)
+    audio = next((s for s in data["streams"] if s["codec_type"] == "audio"), None)
+    if not video:
+        raise ProjectError("완성 파일에서 영상 트랙을 찾지 못했습니다.")
+    w, h = video["width"], video["height"]
+    duration = float(video.get("duration") or data["format"]["duration"])
+    if not math.isfinite(duration) or duration < .3 or not 0 < w*h <= 4096*2160:
+        raise ProjectError("완성 영상의 길이와 해상도를 확인해 주세요.")
+    assets = out / "assets"
+    assets.mkdir(parents=True)
+    streams = ["-map", "0:V:0", "-c:v", "copy", "-movflags", "+faststart", assets / "finished.mp4"]
+    if audio:
+        streams += ["-map", "0:a:0", "-c:a", "copy" if audio["codec_name"] == "aac" else "aac", assets / "mix.m4a"]
+    ffmpeg("-protocol_whitelist", "file,pipe", "-i", source, *streams)
+    parts = ['<!doctype html><html lang="ko"><head><meta charset="utf-8">',
+             f'<meta name="viewport" content="width={w}, height={h}"><title>{escape(name)}</title></head><body>',
+             f'<section title="완성 영상"><video id="finished" src="assets/finished.mp4#t=0,{duration:.6f}" at="0"></video></section>']
+    if audio:
+        length = min(duration, float(audio.get("duration") or duration))
+        parts.append(f'<section title="원본 소리"><audio id="mix" src="assets/mix.m4a#t=0,{length:.6f}" at="0"></audio></section>')
+    (out / "film.html").write_text("\n".join(parts + ["</body></html>"]), encoding="utf-8")

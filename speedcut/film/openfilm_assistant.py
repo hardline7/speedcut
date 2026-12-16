@@ -16,8 +16,8 @@ from speedcut.subs import timecode
 
 Token = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 ClipId = Annotated[str, StringConstraints(min_length=1, max_length=160)]
-Seconds = Annotated[float, Field(ge=0, le=180, allow_inf_nan=False)]
-SourceSeconds = Annotated[float, Field(ge=0, le=7200, allow_inf_nan=False)]
+Seconds = Annotated[float, Field(ge=0, le=86400, allow_inf_nan=False)]
+SourceSeconds = Annotated[float, Field(ge=0, le=86400, allow_inf_nan=False)]
 TIMING = re.compile(r"^((?:\d+:)?\d{2}:\d{2}\.\d{3})\s+-->\s+((?:\d+:)?\d{2}:\d{2}\.\d{3})(.*)$")
 
 

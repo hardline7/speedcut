@@ -21,7 +21,7 @@ from speedcut.film import openfilm, openfilm_assistant as assistant
 from speedcut.project import Project, ProjectError, atomic_text, json_text
 
 ASSET = re.compile(r"assets/[\w.-]+\.(?:mp4|webm|m4a|wav|png)", re.ASCII)
-DECIMAL = re.compile(r"\d{1,3}(?:\.\d{1,3})?")
+DECIMAL = re.compile(r"\d{1,7}(?:\.\d{1,3})?")
 KNOWN_FILES = ("film.html", "captions.vtt")
 READ = "timeline_read"
 EDIT = "timeline_edit"
@@ -190,7 +190,7 @@ class Bridge:
                     restore(self.folder, before)
                     return result
             end = self.duration(self.snapshot())
-            if not .3 <= end <= 180.001:
+            if end < .3 or (self.request.get("short", True) and end > 180.001):
                 raise ProjectError("OpenFilm 쇼츠에는 0.3초 이상 180초 이하의 타임라인이 필요합니다.")
         except (OSError, ProjectError, ValidationError):
             restore(self.folder, before)
@@ -263,7 +263,7 @@ def _workspace(project, *, expected=None, selection=None):
             openfilm.require_revision(copy, revision, message=EDIT_CONFLICT)
         (copy / ".openfilm").mkdir()
         (copy / ".openfilm" / "opened").touch()
-        atomic_text(work / "request.json", json_text({"selection": selection or []}))
+        atomic_text(work / "request.json", json_text({"selection": selection or [], "short": openfilm.short_limit(source)}))
         yield work, source, before, revision
 
 

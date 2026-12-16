@@ -125,7 +125,7 @@ export function DubFields({ catalog, draft, update, title, setTitle, busy, error
 
 const phases = { film_research: "촬영 영상 분석", film_script: "대본 확인", film_voice: "더빙과 장면 맞추기", film_render: "영상 합성", film_publish: "결과 저장" };
 
-export function DubWorkspace({ project, busy, stop, retry, submit, upload }) {
+export function DubWorkspace({ project, editorButtons, busy, stop, retry, submit, upload }) {
   const { dub, film_clips: clips, last_error: error } = project.manifest;
   const [draft, update] = useState(dub.plan);
   const [dirty, setDirty] = useState(false);
@@ -149,6 +149,7 @@ export function DubWorkspace({ project, busy, stop, retry, submit, upload }) {
     <div className="project-head">
       <div className="project-title"><div className="project-path">롱폼 · 폴더 영상 + 더빙</div><h1>{project.title}</h1></div>
       <div className="project-actions">
+        {editorButtons}
         {busy ? <button className="button soft stop-work" onClick={stop}>작업 중단</button> : <>
           {(!draft || project.status === "BLOCKED") && <button className="button soft" onClick={retry}>작업 재개</button>}
           {draft && <><button className="button soft" onClick={() => render("preview")}>미리보기 갱신</button>
